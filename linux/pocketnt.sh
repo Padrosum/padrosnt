@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# Tek komut: Windows yoksa Microsoft'tan indirir, doğrular ve kurar; varsa programı başlatır.
+#   ./linux/pocketnt.sh                    program seçme penceresi (Windows yoksa önce kurulum)
+#   ./linux/pocketnt.sh notepad.exe        bir Windows programı
+#   ./linux/pocketnt.sh ~/İndirilenler/kur.exe   Linux'taki bir .exe
+#   ./linux/pocketnt.sh --kur [--dil tr-tr] [--imaj DOSYA] [--imaji-sakla] [--lisansi-kabul-ediyorum]
+#   ./linux/pocketnt.sh --menu             uygulama menüsüne ekler        --durdur   Windows'u kapatır
+# Windows ~/.local/share/pocketnt/rootfs içinde durur (POCKETNT_ROOTFS ile değişir). Root gerekmez.
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+bin=$here/../build/linux-x64
+list=$here/windows-images-x64.txt
+data=${XDG_DATA_HOME:-$HOME/.local/share}/pocketnt
+root=${POCKETNT_ROOTFS:-$data/rootfs}
+cache=${POCKETNT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pocketnt}
+state=${XDG_RUNTIME_DIR:-/tmp}/pocketnt-$UID.oturum
+gui=0
+[ -t 0 ] || { command -v zenity >/dev/null && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && gui=1; }
+[ -z "${POCKETNT_GUI:-}" ] || gui=$POCKETNT_GUI
+
+hata() {
+    echo "pocketnt: $*" >&2
+    [ $gui = 0 ] || zenity --error --title=PocketNT --width=420 --no-markup --text="$*" 2>/dev/null || true
+    exit 1
+}
+
+# ilerleme TOPLAM BAŞLIK: girdiden "bayt" satırları okur, yüzde gösterir.
+ilerleme() {
+    local total=$1 title=$2 n p last=-1
+    while read -r n; do
+        p=$((n * 100 / total)); [ $p -le 99 ] || p=99
+        [ $p != $last ] || continue
+        last=$p
+        if [ $gui = 1 ]; then printf '%s\n# %s: %%%s (%s / %s MB)\n' $p "$title" $p $((n / 1000000)) $((total / 1000000))
+        else printf '\r%s: %%%s (%s / %s MB)   ' "$title" $p $((n / 1000000)) $((total / 1000000)) >&2; fi
+    done | if [ $gui = 1 ]; then zenity --progress --title=PocketNT --width=460 --auto-close --no-markup --text="$title" 2>/dev/null
+    else cat >/dev/null; fi
+    [ $gui = 1 ] || echo >&2
+}
+bos() { df -Pm "$1" | awk 'NR == 2 { print $4 }'; }
+boyut() { stat -c %s "$1" 2>/dev/null || echo 0; }
+
+# izle PID KOMUT... : iş sürerken KOMUT'un yazdığı baytları ilerlemeye verir.
+izle() {
+    local pid=$1; shift
+    while kill -0 "$pid" 2>/dev/null; do "$@"; sleep 0.5; done
+    return 0
+}
+
+indir() {  # URL BOYUT DOSYA
+    local url=$1 size=$2 file=$3 have
+    have=$(boyut "$file")
+    [ "$have" -le "$size" ] || { rm -f "$file"; have=0; }
+    [ "$have" != "$size" ] || return 0
+    curl -fsS --retry 8 --retry-delay 3 --retry-all-errors -C - -A PocketNT -o "$file" "$url" 2>"$file.hata" &
+    is=$!
+    # Pencerede İptal: ilerleme biter, indirme durur; dosya kalır ve sonra kaldığı yerden sürer.
+    izle $is boyut "$file" | ilerleme "$size" "Windows indiriliyor" || { kill $is 2>/dev/null || true; wait $is 2>/dev/null || true; is=; hata "İndirme durduruldu. Yeniden başlatırsan kaldığı yerden sürer."; }
+    wait $is || { is=; hata "İndirme yarım kaldı: $(tail -1 "$file.hata"). Yeniden başlatırsan kaldığı yerden sürer."; }
+    is=; rm -f "$file.hata"
+}
+
+dogrula() {  # DOSYA -> sha256
+    local out; out=$(mktemp)
+    sha256sum <"$1" >"$out" & is=$!
+    [ $gui = 1 ] || echo "Dosya doğrulanıyor..." >&2
+    if [ $gui = 1 ]; then
+        izle $is true | zenity --progress --pulsate --auto-close --no-cancel --title=PocketNT --width=460 --text="Dosya doğrulanıyor" 2>/dev/null || true
+    fi
+    wait $is; is=
+    cut -d' ' -f1 "$out"; rm -f "$out"
+}
+
+kur() {
+    local lang= image= keep=0 accepted=0 line size sum url name edition total code yours=0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --dil) lang=${2:?}; shift ;;
+            --imaj) image=${2:?}; yours=1; shift ;;
+            --imaji-sakla) keep=1 ;;
+            --lisansi-kabul-ediyorum) accepted=1 ;;
+            *) hata "Bilinmeyen seçenek: $1" ;;
+        esac
+        shift
+    done
+    [ "$(uname -m)" = x86_64 ] || hata "Bu sürüm x86-64 bilgisayarlar içindir."
+    [ -x "$bin/pntsetup" ] && [ -x "$bin/pocketnt" ] || hata "Programlar derlenmemiş: $bin"
+    [ ! -e "$root" ] || hata "Windows zaten kurulu: $root. Yeniden kurmak için önce o klasörü kaldır; içindeki programlar ve dosyalar da gider."
+    [ "$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo 0)" -lt 2 ] || hata "kernel.yama.ptrace_scope 2 ya da 3. Gerekli komut: sudo sysctl kernel.yama.ptrace_scope=1"
+    for t in curl awk sha256sum; do command -v $t >/dev/null || hata "$t kurulu değil."; done
+
+    if [ -z "$lang" ]; then
+        lang=$(echo "${LANG%%.*}" | tr 'A-Z_' 'a-z-')
+        grep -q "^$lang	" "$list" || lang=en-us
+        if [ $gui = 1 ] && [ $yours = 0 ]; then
+            lang=$(awk -F'\t' -v l="$lang" '{ printf "%s\n%s\n%s\n%.1f GB\n", ($1 == l ? "TRUE" : "FALSE"), $1, $2, $3 / 1e9 }' "$list" |
+                zenity --list --radiolist --title="PocketNT kurulumu" --text="Windows hangi dilde olsun?" --width=520 --height=520 \
+                    --column="" --column=Kod --column=Dil --column=İndirme 2>/dev/null) || exit 1
+        elif [ -t 0 ] && [ $yours = 0 ]; then
+            read -rp "Windows dili [$lang] (liste için ?): " a
+            [ "$a" != "?" ] || { cut -f1,2 "$list"; read -rp "Windows dili [$lang]: " a; }
+            lang=${a:-$lang}
+        fi
+    fi
+    line=$(awk -F'\t' -v l="$lang" '$1 == l' "$list")
+    [ -n "$line" ] || hata "Bu dilde imaj yok: $lang"
+    IFS=$'\t' read -r _ name size sum url <<<"$line"
+
+    if [ $accepted = 0 ]; then
+        local soru="Windows, Microsoft'undur ve bu programın parçası değildir. Doğrudan Microsoft'un sunucusundan indirilir, Microsoft'un lisans koşulları geçerlidir.
+
+Windows 11 lisansım var ve Microsoft'un lisans koşullarını kabul ediyorum.
+
+Bilmen gereken: Windows programları senin hesabınla çalışır ve Z: sürücüsünden bütün dosyalarına erişebilir. Güvenmediğin programı açma."
+        if [ $gui = 1 ]; then zenity --question --title="PocketNT kurulumu" --width=520 --no-markup --default-cancel --ok-label="Kabul ediyorum" --cancel-label="Vazgeç" --text="$soru" 2>/dev/null || exit 1
+        elif [ -t 0 ]; then
+            printf '%s\n\n' "$soru"; read -rp "Kabul ediyor musun? (evet/hayır): " a
+            [ "$a" = evet ] || hata "Hiçbir şey kurulmadı."
+        else hata "Lisans onayı gerekiyor: --lisansi-kabul-ediyorum"; fi
+    fi
+
+    mkdir -p "$cache" "$(dirname "$root")"
+    exec 9>"$cache/kurulum.kilit"; flock -n 9 || hata "Başka bir kurulum sürüyor."
+    if [ $yours = 0 ]; then
+        image=$cache/windows-$lang.esd
+        local need=$(((size - $(boyut "$image")) / 1048576)) place
+        place=$(dirname "$root")
+        [ "$(stat -c %d "$cache")" != "$(stat -c %d "$place")" ] || need=$((need + 7000))
+        [ "$(bos "$cache")" -ge $need ] || hata "Yeterli yer yok: $cache için yaklaşık $((need / 1000 + 1)) GB gerekiyor."
+        [ "$(bos "$place")" -ge 7000 ] || hata "Yeterli yer yok: $place için yaklaşık 7 GB gerekiyor."
+        indir "$url" "$size" "$image"
+        # Bağlantı şifresiz; güvence, Microsoft'un kataloğundan alınan bu özettir.
+        [ "$(dogrula "$image")" = "$sum" ] || { rm -f "$image"; hata "İnen dosya bozuk, silindi. Yeniden dene."; }
+    else
+        [ -f "$image" ] || hata "Dosya yok: $image"
+        cut -f4 "$list" | grep -qx "$(dogrula "$image")" || hata "Bu dosya desteklenen Windows imajlarından biri değil: $image"
+        keep=1
+    fi
+
+    part=$root.yarim; rm -rf "$part"
+    edition=$("$bin/pntsetup" list "$image" | awk -F'\t' '$2 == "Professional" && $5 == "9" && $7 == "Client" { print $1; exit }')
+    [ -n "$edition" ] || hata "İmajda x64 Windows 11 Pro bulunamadı."
+    "$bin/pntsetup" install "$image" "$edition" "$part" >"$cache/kurulum.log" 2>&1 & is=$!
+    for _ in $(seq 100); do total=$(awk '/^total /{print $2; exit}' "$cache/kurulum.log"); [ -z "$total" ] && kill -0 $is 2>/dev/null || break; sleep 0.1; done
+    yazilan() { awk '/^done /{n=$2} END{print n+0}' "$cache/kurulum.log"; }
+    izle $is yazilan | ilerleme "${total:-1}" "Windows kuruluyor" || { kill $is 2>/dev/null || true; wait $is 2>/dev/null || true; is=; rm -rf "$part"; hata "Kurulum durduruldu. İndirilen dosya duruyor."; }
+    code=0; wait $is || code=$?; is=
+    [ $code = 0 ] && [ -f "$part/Windows/System32/ntdll.dll" ] || { rm -rf "$part"; hata "Windows kurulamadı: $(tail -1 "$cache/kurulum.log")"; }
+    # Ses ve yardımcı DLL'ler; bağlantı açma isteklerini yakalayan yer tutucu.
+    [ ! -d "$bin/windows/System32" ] || cp "$bin"/windows/System32/*.dll "$part/Windows/System32/"
+    [ ! -d "$bin/windows/SysWOW64" ] || [ ! -d "$part/Windows/SysWOW64" ] || cp "$bin"/windows/SysWOW64/*.dll "$part/Windows/SysWOW64/"
+    cp "$part/Windows/System32/whoami.exe" "$part/Windows/System32/pntshell.exe"
+    mv "$part" "$root"; part=
+    [ $keep = 1 ] || rm -f "$image"
+    menu
+    echo "Windows kuruldu: $root"
+}
+
+menu() {
+    local apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    mkdir -p "$apps"
+    cat >"$apps/pocketnt-linux.desktop" <<D
+[Desktop Entry]
+Type=Application
+Name=Windows programları (PocketNT)
+Comment=Windows programlarını Linux'ta çalıştırır
+Exec="$here/pocketnt.sh" %f
+Icon=application-x-ms-dos-executable
+Categories=System;
+MimeType=application/x-ms-dos-executable;application/vnd.microsoft.portable-executable;
+Terminal=false
+D
+}
+
+calisiyor() { [ -f "$state" ] && read -r session pid <"$state" && [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$(readlink -f "$bin/pocketnt")" ]; }
+durdur() {
+    calisiyor || { echo "Windows çalışmıyor."; rm -f "$state"; return; }
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    for _ in $(seq 20); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    rm -f "$state"
+}
+
+calistir() {
+    [ -n "${WAYLAND_DISPLAY:-}" ] || hata "Pencereler için Wayland oturumu gerekiyor."
+    if [ -f "$1" ]; then set -- "Z:$(readlink -f "$1" | tr / '\\')" "${@:2}"; fi
+    if calisiyor; then  # aynı Windows'ta yeni program
+        python3 -I - "$session" "$@" <<'P' || hata "Çalışan Windows yanıt vermiyor. Kapatmak için: $0 --durdur"
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+s.connect("\0" + sys.argv[1])
+s.sendall(("r\t" + "\t".join(sys.argv[2:]) + "\n").encode())
+P
+        return
+    fi
+    ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
+    session=pocketnt-$UID-$$
+    mkdir -p "$cache"
+    local v=(); [ "${POCKETNT_VERBOSE:-0}" = 0 ] || v=(-v)
+    setsid "$bin/pocketnt" "${v[@]}" --log "$cache/pocketnt.log" --root "$root" --session "$session" </dev/null >>"$cache/cikti.log" 2>&1 &
+    pid=$!
+    echo "$session $pid" >"$state"
+    trap 'durdur >/dev/null' EXIT
+    local mode=--seamless; [ "${POCKETNT_MASAUSTU:-0}" = 0 ] || mode=--desktop
+    "$bin/pntwayland" --session "$session" $mode --app-id pocketnt-linux --width "${POCKETNT_WIDTH:-1280}" --height "${POCKETNT_HEIGHT:-800}" --run "$@" 2>>"$cache/cikti.log" ||
+        hata "Windows başlatılamadı. Günlükler: $cache"
+}
+
+sec() {
+    local p
+    if [ $gui = 1 ]; then
+        p=$(zenity --list --title=PocketNT --text="Hangi program açılsın?" --width=420 --height=380 --hide-column=1 --print-column=1 --column=p --column=Program \
+            notepad.exe "Not Defteri" cmd.exe "Komut İstemi" regedit.exe "Kayıt Defteri" taskmgr.exe "Görev Yöneticisi" control.exe "Denetim Masası" DOSYA "Bir .exe dosyası seç..." 2>/dev/null) || exit 0
+        [ "$p" != DOSYA ] || p=$(zenity --file-selection --title="Windows programı seç" --file-filter="Windows programları | *.exe *.EXE" 2>/dev/null) || exit 0
+    else p=notepad.exe; fi
+    [ -n "$p" ] || exit 0
+    calistir "$p"
+}
+
+is= part=
+temizle() { trap - INT TERM; [ -z "$is" ] || kill "$is" 2>/dev/null || true; [ -z "$part" ] || rm -rf "$part"; echo >&2; exit 130; }
+trap temizle INT TERM
+
+case ${1:-} in
+    -h | --help | --yardim) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit ;;
+    --kur) shift; kur "$@"; exit ;;
+    --menu) menu; exit ;;
+    --durdur) durdur; exit ;;
+    --*) hata "Bilinmeyen seçenek: $1" ;;
+esac
+[ -d "$root" ] || kur
+if [ $# = 0 ]; then sec; else calistir "$@"; fi
