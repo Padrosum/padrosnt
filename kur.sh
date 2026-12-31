@@ -55,9 +55,9 @@ main() {
     python3 -Ic 'import gi; gi.require_version("Adw", "1"); from gi.repository import Adw' 2>/dev/null || { eksik+=" gtk"; echo "Başlatıcı pencere için GTK 4, libadwaita ve PyGObject gerekiyor."; }
     if [ -n "$eksik" ]; then
         echo "Gerekenler:"
-        echo "  Arch:   sudo pacman -S --needed curl python python-gobject gtk4 libadwaita wayland libxkbcommon alsa-lib"
-        echo "  Ubuntu: sudo apt install curl python3-gi gir1.2-adw-1 libwayland-client0 libxkbcommon0 libasound2t64"
-        echo "  Fedora: sudo dnf install curl python3-gobject libadwaita libwayland-client libxkbcommon alsa-lib"
+        echo "  Arch:   sudo pacman -S --needed curl python python-gobject gtk4 libadwaita zenity wayland libxkbcommon alsa-lib"
+        echo "  Ubuntu: sudo apt install curl python3-gi gir1.2-adw-1 zenity libwayland-client0 libxkbcommon0 libasound2t64"
+        echo "  Fedora: sudo dnf install curl python3-gobject libadwaita zenity libwayland-client libxkbcommon alsa-lib"
     fi
     case ":$PATH:" in *":$(dirname "$komut"):"*) ;; *) echo "'padrosnt' komutu için $(dirname "$komut") klasörünü PATH'e ekle." ;; esac
     echo "Aç: uygulama menüsünden PadrosNT, ya da: padrosnt --masaustu"

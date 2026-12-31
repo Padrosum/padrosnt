@@ -16,14 +16,14 @@ NTSTATUS android_ioctl(u32 code, u64 in, u32 in_len) {
     if (tab == std::u16string::npos) return st::INVALID_PARAMETER;
     const std::u16string verb = text.substr(0, tab);
     std::string what = narrow(text.substr(tab + 1));
-    if (verb == u"menu") return win32k::tell_display(what == "display" ? "menu display" : "menu ") ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
+    if (verb == u"menu") return win32k::tell_display(what == "display" || what == "profile" ? "menu " + what : "menu ") ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
     if (verb == u"taskbar") {  // where its button for the app's menu is, a number
         if (what.empty() || what.size() > 4 || !std::all_of(what.begin(), what.end(), [](char c) { return c >= '0' && c <= '9'; })) return st::INVALID_PARAMETER;
         return win32k::tell_display("taskbar " + what) ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
     }
     if (verb == u"eject") return disc_eject();
-    if (verb != u"open" && verb != u"share" && verb != u"mount") return st::INVALID_PARAMETER;
-    if (what.compare(0, 7, "http://") != 0 && what.compare(0, 8, "https://") != 0 && what.compare(0, 7, "mailto:") != 0) {
+    if (verb != u"open" && verb != u"share" && verb != u"mount" && verb != u"proton") return st::INVALID_PARAMETER;
+    if (verb == u"proton" || (what.compare(0, 7, "http://") != 0 && what.compare(0, 8, "https://") != 0 && what.compare(0, 7, "mailto:") != 0)) {
         ResolvedPath rp;
         const NTSTATUS s = resolve_nt_path(dos_to_nt(text.substr(tab + 1)), rp);
         if (!nt_success(s)) return s;

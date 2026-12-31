@@ -1573,6 +1573,8 @@ static void fix_software_classes() {
     RegNode& all = ensure(*classes, u"*", false);
     to_android(all, u"PocketNT.Open", u"open", text_of(Text::OpenAndroid));
     to_android(all, u"PocketNT.Share", u"share", text_of(Text::ShareAndroid));
+    // Linux's Proton (linux/padrosnt.sh) runs what this kernel does not, games above all.
+    to_android(ensure(*classes, u"exefile", false), u"PadrosNT.Proton", u"proton", (g_config.lcid & 0x3FF) == 0x1F ? u"Proton ile çalıştır" : u"Run with Proton");
     const std::u16string ours = u"\"C:\\Windows\\System32\\pntshell.exe\" ";
     auto command = [&](RegNode& verb, const char16_t* does) {
         RegNode& c = ensure(verb, u"command", false);

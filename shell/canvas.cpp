@@ -115,6 +115,18 @@ void Canvas::symbol(wchar_t c, RECT r, COLORREF color, int size) {
     DrawTextW(dc, s, 1, &r, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 }
 
+void Canvas::portrait(const uint32_t *pixels, int x, int y, int size) {
+    GdiFlush();
+    if (from_right) x = width - x - size;
+    if (!pixels_ || x < 0 || y < 0 || x + size > width || y + size > height) return;
+    const RECT all{0, 0, size, size};
+    for (int row = 0; row < size; row++)
+        for (int i = 0; i < size; i++) {
+            uint32_t &p = pixels_[(y + row) * width + x + i];
+            p = mix(p, pixels[row * size + i], coverage(static_cast<float>(i), static_cast<float>(row), all, size / 2.f));
+        }
+}
+
 void Canvas::panel(int radius, COLORREF border) {
     GdiFlush();
     if (!pixels_) return;

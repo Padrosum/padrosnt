@@ -28,6 +28,7 @@ kurar. Yarım kalan indirme kaldığı yerden sürer. Windows 11 lisansı senin 
 | Disk | Windows için yaklaşık 5 GB, kurulum sırasında 14 GB'a kadar |
 | Ekran kartı | İsteğe bağlı: Vulkan 1.1 ya da üstü (AMD Radeon ve RADV ile denendi) |
 | Başlatıcı pencere | GTK 4, libadwaita, PyGObject; yoksa zenity ya da terminal kullanılır |
+| Proton | İsteğe bağlı: 3 GB disk, Vulkan 1.3, Xwayland; 32 bit oyunlar için 32 bit Vulkan sürücüsü (Arch ve AMD: `lib32-vulkan-radeon`) |
 
 Aynı komut güncelleme de yapar. Kaldırmak için depodaki `./kur.sh --kaldir`; Windows ve içindeki dosyalar silinmez.
 
@@ -37,11 +38,20 @@ Aynı komut güncelleme de yapar. Kaldırmak için depodaki `./kur.sh --kaldir`;
 padrosnt                      # başlatıcı pencere
 padrosnt --masaustu           # Windows masaüstü
 padrosnt ~/Downloads/kur.exe  # tek bir program, kendi penceresinde
+padrosnt --proton oyun.exe    # programı Proton ile aç
+padrosnt --profil             # kullanıcı adı ve resim
 padrosnt --goruntu            # görüntü ayarları
 padrosnt --durdur             # Windows'u kapat
 ```
 
 - **Program kurmak:** kurulum dosyasına Dosya Gezgini'nde çift tıkla. Linux'taki dosyaların `Z:` sürücüsündedir.
+- **Proton:** oyunlar için. Dosya Gezgini'nde `.exe` dosyasına sağ tıkla ve "Proton ile çalıştır"ı seç ya da başlatıcıdaki ".exe aç"
+  penceresinde "Proton ile aç"ı işaretle. İlk seferde [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) ve
+  [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) indirilir (yaklaşık 850 MB), özetleri denetlenir; Steam gerekmez.
+  Proton'un kendi `C:` sürücüsü vardır (`~/.local/share/padrosnt/proton`): orada açılan program PadrosNT'nin Windows'unda değil, kendi
+  Linux penceresinde çalışır. Kaldırmak için o klasörü sil; içine kurulan oyunlar da gider.
+- **Kullanıcı adı ve resim:** ilk açılışta sorulur, sonra Başlat menüsündeki adına tıklayınca değişir. Hazır resimlerden birini ya da
+  kendi fotoğrafını seçebilirsin. Windows'taki hesap klasörü `C:\Users\user` olarak kalır.
 - **Görüntü ayarları:** masaüstüne sağ tıkla ve "Görüntü ayarları"nı seç. Çözünürlük, ölçek ve tam ekran Windows açıkken değişir.
   Tam ekrana klavyeden Ctrl+Alt+Enter ile girilir ve çıkılır.
 - **Ekran kartı:** Direct3D 10 ve 11 ile OpenGL, Linux'taki Vulkan sürücüsü üzerinden ekran kartında çizilir. Vulkan yoksa ya da
@@ -66,7 +76,7 @@ padrosnt --durdur             # Windows'u kapat
 
 Ses denendi.
 
-**Eksikler:** Firefox sayfaları hâlâ işlemciyle çizer. Direct3D 12 işlemcide çizilir, Windows için yazılmış Vulkan programları çalışmaz. Microsoft Store uygulamaları ve 32 bit
+**Eksikler:** Firefox sayfaları hâlâ işlemciyle çizer. Direct3D 12 işlemcide çizilir, Windows için yazılmış Vulkan programları çalışmaz; bunlar için Proton'u kullan (Proton'da yalnız Direct3D 11 denendi). Microsoft Store uygulamaları ve 32 bit
 Not Defteri açılmıyor. Oyunlar denenmedi.
 
 ## Derleme
@@ -80,7 +90,7 @@ PNT_X64=1 ./scripts/build_driver.sh                          # Windows sürücü
 w=build/linux-x64/windows; mkdir -p $w/System32 $w/SysWOW64
 cp build/guest/pntshell.exe $w/System32/
 for d in d3d gl audio ui sxs; do cp build/guest/pnt$d.dll $w/System32/; cp build/guest/pnt${d}32.dll $w/SysWOW64/pnt$d.dll; done
-./scripts/paketle.sh 0.2.0                                   # kurulum paketi
+./scripts/paketle.sh 0.3.0                                   # kurulum paketi
 ./kur.sh --paket build/paket/padrosnt-linux-x64.tar.gz       # paketi kur
 ```
 

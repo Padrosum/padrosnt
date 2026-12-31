@@ -1,6 +1,8 @@
 #pragma once
 #include "canvas.hpp"
 
+#include <string>
+
 // What the shell's windows share: colours, fonts, sizes, and words.
 namespace ui {
 
@@ -31,6 +33,9 @@ RECT work_area();
 // Opens a file, a folder or a program, without waiting for it.
 void open(const wchar_t *file, const wchar_t *args = nullptr);
 void run_dialog(HWND owner);
+// What the user chose in PadrosNT's profile window (linux/baslatici.py): the name, and the file with the picture.
+std::wstring user_name();
+extern const wchar_t kUserPicture[];
 bool to_android(const wchar_t *verb, const wchar_t *what);  // open or share a file there, or show the app's menu
 HANDLE end_session(bool restart);  // asks the programs first; the thread that does, for who wants to wait
 

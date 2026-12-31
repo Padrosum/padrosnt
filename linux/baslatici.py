@@ -3,7 +3,9 @@
 import json
 import mmap
 import os
+import pwd
 import re
+import shutil
 import signal
 import struct
 import subprocess
@@ -21,6 +23,10 @@ SHARE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
 ROOT = Path(os.environ.get("POCKETNT_ROOTFS") or next((p for p in (SHARE / "padrosnt/rootfs", SHARE / "pocketnt/rootfs") if p.is_dir()), SHARE / "padrosnt/rootfs"))
 CACHE = Path(os.environ.get("POCKETNT_CACHE") or Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "padrosnt")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "padrosnt/baslatici.json"
+NAME = CONFIG.with_name("ad.txt")  # kullanıcının adı ve resmi; padrosnt.sh ikisini de Windows'un içine kopyalar
+PICTURE = CONFIG.with_name("profil.png")
+PROTON = SHARE / "padrosnt/proton"
+PREFIX = PROTON / "pfx/drive_c"
 DISPLAY = CONFIG.with_name("goruntu")  # genişlik yükseklik (0 0: pencereninki), yüzde ölçek, tam ekran; pntwayland izler
 STATE = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"pocketnt-{os.getuid()}.oturum"
 
@@ -37,12 +43,14 @@ TOOLS = [
 
 # --- Windows dosyaları ---------------------------------------------------------------------------
 
-def host_path(win):
-    """C:\\... ya da Z:\\... yolunun Linux'taki yeri; büyük/küçük harf ayrımı yapmaz. Yoksa None."""
+def host_path(win, root=ROOT):
+    """C:\\... ya da Z:\\... yolunun Linux'taki yeri; büyük/küçük harf ayrımı yapmaz. Yoksa None. Linux yolu (Proton programı) olduğu gibidir."""
+    if win.startswith("/"):
+        return Path(win) if os.path.exists(win) else None
     drive, rest = win[:2].upper(), win[2:].replace("\\", "/").strip("/")
     if drive not in ("C:", "Z:"):
         return None
-    at = ROOT if drive == "C:" else Path("/")
+    at = root if drive == "C:" else Path("/")
     for part in filter(None, rest.split("/")):
         if part == "..":
             return None
@@ -100,11 +108,12 @@ def read_lnk(data):
     return target, args
 
 
-def installed():
-    """Başlat menüsündeki, Windows'un kendisine ait olmayan programlar."""
+def installed(root=ROOT):
+    """Başlat menüsündeki, Windows'un kendisine ait olmayan programlar. Proton'un C: sürücüsündekiler Proton ile açılır."""
     found = {}
-    menus = [ROOT / "ProgramData/Microsoft/Windows/Start Menu", *ROOT.glob("Users/*/AppData/Roaming/Microsoft/Windows/Start Menu"),
-             ROOT / "Users/Public/Desktop", *ROOT.glob("Users/*/Desktop")]
+    proton = root == PREFIX
+    menus = [root / "ProgramData/Microsoft/Windows/Start Menu", *root.glob("[Uu]sers/*/AppData/Roaming/Microsoft/Windows/Start Menu"),
+             *root.glob("[Uu]sers/*/Desktop")]
     for menu in menus:
         for link in sorted(menu.rglob("*")):
             if link.suffix.lower() != ".lnk":
@@ -114,8 +123,8 @@ def installed():
             except (OSError, struct.error):
                 continue
             low = target.lower()
-            if low.endswith(".exe") and not low.startswith("c:\\windows\\") and host_path(target):
-                found.setdefault((low, args), {"ad": link.stem, "yol": target, "arg": args})
+            if low.endswith(".exe") and not low.startswith("c:\\windows\\") and (host := host_path(target, root)):
+                found.setdefault((low, args), {"ad": link.stem, "yol": str(host) if proton else target, "arg": args, "proton": proton})
     return sorted(found.values(), key=lambda p: p["ad"].lower())
 
 
@@ -132,6 +141,8 @@ def is_console(path):
 def command(program):
     """padrosnt.sh'a verilecek program ve parametreleri."""
     path, args = program["yol"], program.get("arg", "")
+    if program.get("proton"):
+        return ["--proton", path, *split(args)]
     if (host := host_path(path)) and is_console(host):
         # Doğrudan başlayan konsol programı penceresiz kalır; pencereli bir programın başlattığına Windows pencere verir.
         return [r"C:\Windows\System32\rundll32.exe", "shell32.dll,ShellExec_RunDLL", path, *split(args)]
@@ -238,12 +249,43 @@ def save_display(values):
     new.replace(DISPLAY)
 
 
+def proton_ready():
+    return all((PROTON / p).exists() for p in ("umu-run", "hazir"))
+
+
+def linux_name():
+    """Profil seçilmeden önceki ad: Linux hesabındaki tam ad, yoksa hesap adı."""
+    try:
+        me = pwd.getpwuid(os.getuid())
+        return me.pw_gecos.split(",")[0].strip() or me.pw_name
+    except KeyError:
+        return "PadrosNT"
+
+
+def load_name():
+    try:
+        return NAME.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def save_profile(name, picture):
+    """picture: PNG dosyasının baytları."""
+    into = [CONFIG.parent] + ([ROOT / "ProgramData/PadrosNT"] if (ROOT / "ProgramData").is_dir() else [])  # açık Windows da görsün
+    for folder in into:
+        folder.mkdir(parents=True, exist_ok=True)
+        for file, data in ((PICTURE.name, picture), (NAME.name, name.encode())):
+            new = folder / (file + ".yeni")
+            new.write_bytes(data)
+            new.replace(folder / file)
+
+
 # --- Pencere -------------------------------------------------------------------------------------
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 LICENSE = ("Windows, Microsoft'undur ve bu programın parçası değildir. Doğrudan Microsoft'un sunucusundan indirilir, "
            "Microsoft'un lisans koşulları geçerlidir.")
@@ -256,10 +298,11 @@ class Window(Adw.ApplicationWindow):
         self.config = load_config()
         self.jobs = []        # (süreç, çıktı dosyası, ad)
         self.setup = None     # süren kurulum
+        self.proton_job = None
         self.icons = {}
         self.view = None
 
-        for name, call in (("ac", self.choose), ("masaustu", lambda: self.start(["--masaustu"], "Windows masaüstü")), ("ayarlar", self.settings), ("dosyalar", lambda: self.open_dir(ROOT)),
+        for name, call in (("ac", self.choose), ("masaustu", lambda: self.start(["--masaustu"], "Windows masaüstü")), ("ayarlar", self.settings), ("profil", self.profile), ("proton", self.setup_proton), ("dosyalar", lambda: self.open_dir(ROOT)),
                            ("gunluk", lambda: self.open_dir(CACHE)), ("yenile", self.fill)):
             action = Gio.SimpleAction(name=name)
             action.connect("activate", lambda *_a, c=call: c())
@@ -273,6 +316,8 @@ class Window(Adw.ApplicationWindow):
         self.connect("close-request", self.on_close)
         self.show_page()
         GLib.timeout_add(700, self.tick)
+        if is_installed() and not load_name():
+            GLib.idle_add(self.profile)
 
     def show_page(self):
         self.toasts.set_child(self.programs_page() if is_installed() else self.setup_page())
@@ -295,7 +340,10 @@ class Window(Adw.ApplicationWindow):
         menu.append("Windows dosyaları (C:)", "win.dosyalar")
         menu.append("Listeyi yenile", "win.yenile")
         menu.append("Günlükler", "win.gunluk")
-        menu.append("Ayarlar", "win.ayarlar")
+        menu.append("Görüntü ayarları", "win.ayarlar")
+        menu.append("Kullanıcı adı ve resim", "win.profil")
+        if not proton_ready():
+            menu.append("Proton'u kur", "win.proton")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü", primary=True))
         self.view.add_top_bar(header)
 
@@ -367,7 +415,7 @@ class Window(Adw.ApplicationWindow):
             return
         added = [dict(p, eklenen=True) for p in self.config["programlar"]]
         mine = {p["yol"].lower() for p in added}
-        own = added + [p for p in installed() if p["yol"].lower() not in mine]
+        own = added + [p for p in installed() + installed(PREFIX) if p["yol"].lower() not in mine]
         tools = [{"ad": name, "yol": path} for name, path in TOOLS if host_path(path)]
         for (_label, flow), programs in zip(self.groups, (own, tools)):
             flow.remove_all()
@@ -387,6 +435,8 @@ class Window(Adw.ApplicationWindow):
             click.connect("pressed", lambda *_: self.ask_remove(program))
             button.add_controller(click)
             button.set_tooltip_text(program["yol"] + "\nListeden kaldırmak için sağ tıkla")
+        if program.get("proton"):
+            box.append(Gtk.Label(label="Proton", css_classes=["caption", "dim-label"]))
         child = Gtk.FlowBoxChild(child=button, focusable=False)
         child.program = program
         return child
@@ -444,12 +494,19 @@ class Window(Adw.ApplicationWindow):
             return
         program = {"ad": Path(path).stem, "yol": win_path(path)}
         dialog = Adw.AlertDialog(heading=Path(path).name, body=WARNING)
+        # Windows: PadrosNT'nin kendi Windows'u. Proton: Linux'un ekran kartı sürücüsüyle, oyunlar için.
+        proton = Adw.SwitchRow(title="Proton ile aç", subtitle="Oyunlar için. Program Windows masaüstünde değil, kendi penceresinde açılır.")
+        rows = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
+        rows.append(proton)
+        dialog.set_extra_child(rows)
         dialog.add_response("vazgec", "Vazgeç")
         dialog.add_response("ekle", "Listeye ekle")
         dialog.add_response("calistir", "Çalıştır")
         dialog.set_response_appearance("calistir", Adw.ResponseAppearance.SUGGESTED)
 
         def done(_d, answer):
+            if proton.get_active():
+                program.update(yol=os.path.realpath(path), proton=True)
             if answer == "calistir":
                 self.launch(program)
             elif answer == "ekle" and all(p["yol"] != program["yol"] for p in self.config["programlar"]):
@@ -462,7 +519,36 @@ class Window(Adw.ApplicationWindow):
     # Çalıştırma
 
     def launch(self, program):
-        self.start(command(program), program["ad"])
+        if program.get("proton") and not proton_ready():
+            self.setup_proton(lambda: self.launch(program))
+        else:
+            self.start(command(program), program["ad"])
+
+    def setup_proton(self, then=None):
+        """Sorar, indirir (ilerlemeyi padrosnt.sh kendi penceresinde gösterir), sonra then çağrılır."""
+        if self.proton_job:
+            self.message("Proton hazırlanıyor", "Kurulum sürüyor, bitince haber verilecek.")
+            return
+        if not shutil.which("zenity"):
+            self.message("zenity kurulu değil", "Proton kurulumu için gerekiyor. Uçbirimden de kurabilirsin: padrosnt --proton-kur")
+            return
+        self.proton_job = subprocess.Popen([SCRIPT, "--proton-kur"], env=dict(os.environ, POCKETNT_GUI="1"), stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+        def wait():
+            if self.proton_job.poll() is None:
+                return GLib.SOURCE_CONTINUE
+            self.proton_job = None
+            if proton_ready():  # vazgeçildiyse ya da hata gösterildiyse sessizce kalır
+                self.show_page()
+                self.toasts.add_toast(Adw.Toast(title="Proton kuruldu"))
+                if then:
+                    then()
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(400, wait)
+
+    def profile(self):
+        ProfileWindow(self.get_application(), self).present()
 
     def start(self, args, name):
         env = dict(os.environ, POCKETNT_GUI="0")
@@ -586,6 +672,8 @@ class Window(Adw.ApplicationWindow):
         if code == 0:
             self.show_page()
             self.toasts.add_toast(Adw.Toast(title="Windows kuruldu"))
+            if not load_name():
+                self.profile()
             return
         self.form.set_sensitive(True)
         self.progress.set_visible(False)
@@ -661,6 +749,120 @@ class DisplayWindow(Adw.ApplicationWindow):
             self.full.set_active(bool(self.values[3]))
 
 
+def square(pixbuf, side=256):
+    """Resmin ortasındaki kare."""
+    pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
+    w, h = pixbuf.get_width(), pixbuf.get_height()
+    n = min(w, h)
+    return pixbuf.new_subpixbuf((w - n) // 2, (h - n) // 2, n, n).scale_simple(side, side, GdkPixbuf.InterpType.BILINEAR)
+
+
+class ProfileWindow(Adw.ApplicationWindow):
+    """Başlat menüsünde görünen ad ve resim. Windows ilk açılırken bir kez kendiliğinden sorulur."""
+
+    def __init__(self, app, parent=None):
+        first = not load_name()
+        super().__init__(application=app, title="Kullanıcı adı ve resim", default_width=460, default_height=650, transient_for=parent, modal=bool(parent))
+        self.picture = None  # GdkPixbuf; None: adın baş harfleri
+        try:
+            self.picture = GdkPixbuf.Pixbuf.new_from_file(str(PICTURE)) if PICTURE.exists() else None
+        except GLib.Error:
+            pass
+        self.avatar = Adw.Avatar(size=128, show_initials=True, halign=Gtk.Align.CENTER)
+        self.name = Adw.EntryRow(title="Kullanıcı adı", max_length=32, activates_default=True)
+        self.name.set_text(load_name() or linux_name())
+        self.name.connect("changed", lambda *_: self.show_look())
+        names = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
+        names.append(self.name)
+
+        choices = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=4, max_children_per_line=4,
+                              row_spacing=6, column_spacing=6, halign=Gtk.Align.CENTER)
+        for file in sorted((HERE / "avatars").glob("*.svg")):
+            try:
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(str(file), 256, 256)
+            except GLib.Error:  # sistemde SVG okuyucusu yok
+                continue
+            face = Adw.Avatar(size=56, custom_image=Gdk.Texture.new_for_pixbuf(pixbuf))
+            button = Gtk.Button(child=face, css_classes=["flat", "circular"], tooltip_text=file.stem.capitalize())
+            button.connect("clicked", lambda _b, p=pixbuf: self.choose(p))
+            choices.append(button)
+        photo = Gtk.Button(child=Adw.ButtonContent(icon_name="image-x-generic-symbolic", label="Fotoğraf seç"), css_classes=["pill"])
+        photo.connect("clicked", lambda *_: self.choose_photo())
+        letters = Gtk.Button(label="Baş harfler", css_classes=["pill"])
+        letters.connect("clicked", lambda *_: self.choose(None))
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        buttons.append(photo)
+        buttons.append(letters)
+        self.save_button = Gtk.Button(label="Başla" if first else "Kaydet", halign=Gtk.Align.CENTER, css_classes=["pill", "suggested-action"])
+        self.save_button.connect("clicked", lambda *_: self.save())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, margin_top=12, margin_bottom=24, margin_start=18, margin_end=18)
+        if first:
+            box.append(Gtk.Label(label="PadrosNT'ye hoş geldin", css_classes=["title-1"]))
+        for w in (self.avatar, names, choices, buttons, self.save_button):
+            box.append(w)
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", lambda _t, files, _x, _y: self.load_photo(files.get_files()[0]) or True)
+        view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=Adw.Clamp(child=box, maximum_size=420), hscrollbar_policy=Gtk.PolicyType.NEVER))
+        view.add_controller(drop)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_content(view)
+        self.set_default_widget(self.save_button)
+        self.show_look()
+
+    def show_look(self):
+        name = self.name.get_text().strip()
+        self.avatar.set_text(name)
+        self.avatar.set_custom_image(Gdk.Texture.new_for_pixbuf(self.picture) if self.picture else None)
+        self.save_button.set_sensitive(bool(name))
+
+    def choose(self, pixbuf):
+        self.picture = pixbuf
+        self.show_look()
+
+    def choose_photo(self):
+        images = Gtk.FileFilter(name="Resimler")
+        images.add_pixbuf_formats()
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(images)
+
+        def done(d, result):
+            try:
+                self.load_photo(d.open_finish(result))
+            except GLib.Error:
+                pass  # vazgeçildi
+        Gtk.FileDialog(title="Profil fotoğrafı seç", filters=filters).open(self, None, done)
+
+    def load_photo(self, file):
+        try:
+            self.choose(square(GdkPixbuf.Pixbuf.new_from_file(file.get_path() or "")))
+        except (GLib.Error, TypeError):
+            dialog = Adw.AlertDialog(heading="Bu resim açılamadı", body="Başka bir fotoğraf dene (JPEG ya da PNG).")
+            dialog.add_response("tamam", "Tamam")
+            dialog.present(self)
+
+    def save(self):
+        name = "".join(c for c in self.name.get_text() if c.isprintable()).strip()
+        if not name:
+            return
+        if self.picture:
+            png = self.picture.save_to_bufferv("png", [], [])[1]
+        else:
+            drawn = self.avatar.draw_to_texture(2)
+            if not drawn:  # resim daha şimdi değişti, bir sonraki kareyi bekle
+                GLib.timeout_add(50, lambda: self.get_mapped() and self.save() and False)
+                return
+            png = drawn.save_to_png_bytes().get_data()
+        try:
+            save_profile(name, bytes(png))
+        except OSError as e:
+            dialog = Adw.AlertDialog(heading="Kaydedilemedi", body=str(e))
+            dialog.add_response("tamam", "Tamam")
+            dialog.present(self)
+            return
+        self.close()
+
+
 def last_error(output):
     lines = [s.strip() for s in re.split(r"[\r\n]+", output.decode("utf-8", "replace")) if s.strip()]
     return next((s.removeprefix("padrosnt: ") for s in reversed(lines) if s.startswith("padrosnt: ")), "")
@@ -668,13 +870,19 @@ def last_error(output):
 
 class App(Adw.Application):
     def __init__(self):
-        super().__init__(application_id="io.github.padrosum.PadrosNT", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE
+        if "--ilk-profil" in sys.argv:  # padrosnt.sh pencere kapanana kadar bekler, açık olan başlatıcıya devredilmez
+            flags |= Gio.ApplicationFlags.NON_UNIQUE
+        super().__init__(application_id="io.github.padrosum.PadrosNT", flags=flags)
 
     def do_command_line(self, line):
-        kind = DisplayWindow if "--goruntu" in line.get_arguments() else Window
+        args = line.get_arguments()
+        kind = DisplayWindow if "--goruntu" in args else ProfileWindow if {"--profil", "--ilk-profil"} & set(args) else Window
         (next((w for w in self.get_windows() if isinstance(w, kind)), None) or kind(self)).present()
         return 0
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--proton"]:  # Windows masaüstündeki sağ tık; sorular ve hatalar zenity pencereleridir
+        os.execve(SCRIPT, [str(SCRIPT), *sys.argv[1:]], dict(os.environ, POCKETNT_GUI="1"))
     sys.exit(App().run(sys.argv))

@@ -158,6 +158,23 @@ const wchar_t *word(Word w) {
 }
 
 // The kernel tells the app, which asks Android's programs.
+const wchar_t kUserPicture[] = L"C:\\ProgramData\\PadrosNT\\profil.png";
+
+std::wstring user_name() {
+    char text[256];
+    DWORD got = 0;
+    HANDLE h = CreateFileW(L"C:\\ProgramData\\PadrosNT\\ad.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        if (!ReadFile(h, text, sizeof text, &got, nullptr)) got = 0;
+        CloseHandle(h);
+    }
+    while (got && static_cast<unsigned char>(text[got - 1]) <= ' ') got--;
+    wchar_t name[256];
+    int n = got ? MultiByteToWideChar(CP_UTF8, 0, text, static_cast<int>(got), name, 256) : 0;
+    if (!n) n = static_cast<int>(GetEnvironmentVariableW(L"USERNAME", name, 256));
+    return {name, static_cast<size_t>(n)};
+}
+
 bool to_android(const wchar_t *verb, const wchar_t *what) {
     HANDLE h = CreateFileW(L"\\\\.\\PntAndroid", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;

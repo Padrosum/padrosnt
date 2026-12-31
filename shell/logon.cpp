@@ -1,5 +1,7 @@
 #include "logon.hpp"
 
+#include "ui.hpp"
+
 #include <windows.h>
 #include <lm.h>
 #include <ntsecapi.h>
@@ -34,6 +36,10 @@ static LSA_STRING ansi(const char *s) {
 
 static NTSTATUS log_on() {
     add_account();
+    // Programs show it in place of the account's name, which is that of the user's folder and stays.
+    std::wstring name = ui::user_name();
+    USER_INFO_1011 full{name.data()};
+    NetUserSetInfo(nullptr, kUser, 1011, reinterpret_cast<BYTE *>(&full), nullptr);
     LSA_STRING me = ansi("PocketNT"), package = ansi("MICROSOFT_AUTHENTICATION_PACKAGE_V1_0");
     HANDLE lsa;
     LSA_OPERATIONAL_MODE mode;

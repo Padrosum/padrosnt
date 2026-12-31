@@ -10,7 +10,7 @@ mkdir -p "$t/$b" "$t/linux"
 cp -r $b/{pocketnt,pntsetup,pntwayland,pntsound,pntgpu,windows} "$t/$b/"
 [ -f "$t/$b/windows/System32/pntshell.exe" ] || { echo "pntshell.exe yok, önce scripts/build_shell.sh" >&2; exit 1; }
 cp linux/{padrosnt.sh,padrosnt.svg,baslatici.py,pnttray.py,windows-images-x64.txt} "$t/linux/"
-cp -r linux/fonts "$t/linux/"
+cp -r linux/{fonts,avatars} "$t/linux/"
 mkdir "$t/linux/wallpaper"; cp linux/wallpaper/padros.jpg "$t/linux/wallpaper/"
 cp LICENSE ADDITIONAL-TERMS.md README.md README_LINUX.md "$t/"
 echo "$surum" >"$t/SURUM"

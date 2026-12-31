@@ -55,10 +55,13 @@ u64 hit_test(Window* w, i32 x, i32 y) {
     if (s & WS_THICKFRAME) {
         i32 b = frame_width(w);
         bool l = x < r.left + b, rt = x >= r.right - b, t = y < r.top + b, bt = y >= r.bottom - b;
-        if (t && l) return 13;
-        if (t && rt) return 14;
-        if (bt && l) return 16;
-        if (bt && rt) return 17;
+        // Along an edge the corner reaches further than the frame is wide: a few pixels are hard to find with a mouse.
+        const i32 k = std::max(b, dp(16));
+        const bool nl = x < r.left + k, nr = x >= r.right - k, nt = y < r.top + k, nb = y >= r.bottom - k;
+        if ((t && nl) || (l && nt)) return 13;
+        if ((t && nr) || (rt && nt)) return 14;
+        if ((bt && nl) || (l && nb)) return 16;
+        if ((bt && nr) || (rt && nb)) return 17;
         if (l) return 10;
         if (rt) return 11;
         if (t) return 12;
@@ -282,11 +285,19 @@ u64 def_window_proc(Call& c, Window* w, u32 msg, u64 wp, u64 lp, bool ansi) {
         ++layout_generation();
         return 0;
     case 0x20: {  // WM_SETCURSOR: the parent first, then the class's
-        if (w->child() && w->parent() != desktop() && forward(c, w, msg, wp, lp)) return 1;
+        const u32 part = lp & 0xFFFF;
+        const bool edge = part >= 10 && part <= 17;  // HTLEFT..HTBOTTOMRIGHT
+        if (!edge && w->child() && w->parent() != desktop() && forward(c, w, msg, wp, lp)) return 1;
         if (w->dead) return 1;
         Window* k = window(wp);
-        if ((lp & 0xFFFF) == 1 && k && k->cls->cursor) input_state().cursor = k->cls->cursor;
-        return 0;
+        if (part == 1) {
+            if (k && k->cls->cursor) input_state().cursor = k->cls->cursor;
+            return 0;
+        }
+        // Beside the client area the pointer tells what can be done there: arrows at an edge that sizes the window.
+        static const u32 kArrows[] = {32644, 32644, 32645, 32642, 32643, 32645, 32643, 32642};
+        input_state().cursor = system_cursor(edge && !(w->style() & WS_MAXIMIZE) ? kArrows[part - 10] : 32512);
+        return edge;
     }
     case 0x7b:  // WM_CONTEXTMENU
         if (w->child()) return forward(c, w, msg, wp, lp);

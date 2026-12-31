@@ -17,8 +17,7 @@ struct Ref {
     T **out() { return &p; }
 };
 
-// Pixels of the file, cropped to the proportions of the screen; null if it is no picture.
-static BYTE *load(const wchar_t *path, UINT width, UINT height) {
+BYTE *load(const wchar_t *path, UINT width, UINT height) {
     Ref<IWICImagingFactory> wic;
     Ref<IWICBitmapDecoder> decoder;
     Ref<IWICBitmapFrameDecode> frame;

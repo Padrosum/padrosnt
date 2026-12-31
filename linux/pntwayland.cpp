@@ -1523,7 +1523,7 @@ void handle_view_line(ViewWin* w, const std::string& line, int& pending_fd) {
         if (sp != std::string::npos) {
             std::string verb = rest.substr(0, sp);
             std::string target = rest.substr(sp + 1);
-            if (verb == "reveal" || verb == "open" || verb == "menu") open_on_linux(verb, target);
+            if (verb == "reveal" || verb == "open" || verb == "menu" || verb == "proton") open_on_linux(verb, target);
         }
     } else if (line[0] == 'p' || line[0] == 'I') {
         handle_clipboard_line(w->app, line);
@@ -1619,7 +1619,9 @@ void open_on_linux(const std::string& verb, const std::string& target) {
             std::string dir = (sl != std::string::npos && sl > 0) ? target.substr(0, sl) : target;
             execlp("xdg-open", "xdg-open", dir.c_str(), static_cast<char*>(nullptr));
         } else if (verb == "menu") {  // the taskbar's button with three lines
-            if (const char* menu = std::getenv("POCKETNT_MENU")) execlp("python3", "python3", "-I", menu, target == "display" ? "--goruntu" : nullptr, static_cast<char*>(nullptr));
+            if (const char* menu = std::getenv("POCKETNT_MENU")) execlp("python3", "python3", "-I", menu, target == "display" ? "--goruntu" : target == "profile" ? "--profil" : nullptr, static_cast<char*>(nullptr));
+        } else if (verb == "proton") {
+            if (const char* menu = std::getenv("POCKETNT_MENU")) execlp("python3", "python3", "-I", menu, "--proton", target.c_str(), static_cast<char*>(nullptr));
         } else if (verb == "open") {
             execlp("xdg-open", "xdg-open", target.c_str(), static_cast<char*>(nullptr));
         }
@@ -1662,7 +1664,7 @@ void handle_ctrl_line(App* a, const std::string& line) {
         if (sp != std::string::npos) {
             std::string verb = rest.substr(0, sp);
             std::string target = rest.substr(sp + 1);
-            if (verb == "reveal" || verb == "open" || verb == "menu") open_on_linux(verb, target);
+            if (verb == "reveal" || verb == "open" || verb == "menu" || verb == "proton") open_on_linux(verb, target);
         }
     } else if (line[0] == 'Y') {
         if (line.size() >= 3 && line[1] == ' ' && line[2] == '1') {

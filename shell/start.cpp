@@ -3,6 +3,7 @@
 #include "programs.hpp"
 #include "texts.hpp"
 #include "taskbar.hpp"
+#include "wallpaper.hpp"
 
 #include <objbase.h>
 
@@ -66,6 +67,28 @@ static RECT view() { return {px(12), px(68), size().cx - px(12), size().cy - px(
 static RECT power_button() {
     SIZE s = size();
     return {s.cx - px(68), s.cy - px(48), s.cx - px(28), s.cy - px(8)};
+}
+
+// The user's picture and name: a click opens PadrosNT's profile window.
+static RECT user_button() {
+    SIZE s = size();
+    return {px(20), s.cy - px(48), s.cx / 2, s.cy - px(8)};
+}
+
+// The user's picture at this size, or null. It is read again when the file is another.
+static const uint32_t *portrait(int side) {
+    static BYTE *pixels;
+    static FILETIME made;
+    static int as;
+    WIN32_FILE_ATTRIBUTE_DATA now;
+    if (!GetFileAttributesExW(ui::kUserPicture, GetFileExInfoStandard, &now)) return nullptr;
+    if (as != side || CompareFileTime(&made, &now.ftLastWriteTime)) {
+        if (pixels) HeapFree(GetProcessHeap(), 0, pixels);
+        pixels = wallpaper::load(ui::kUserPicture, static_cast<UINT>(side), static_cast<UINT>(side));
+        made = now.ftLastWriteTime;
+        as = side;
+    }
+    return reinterpret_cast<const uint32_t *>(pixels);
 }
 
 static int index_of(const std::wstring &path) {
@@ -227,12 +250,14 @@ static void paint_frame() {
     SelectObject(c.dc, ui::font(13));
     GetTextExtentPoint32W(c.dc, g_typed.c_str(), static_cast<int>(g_typed.size()), &typed);
 
-    wchar_t user[64] = L"";
-    GetEnvironmentVariableW(L"USERNAME", user, 64);
     RECT foot{px(28), v.bottom, s.cx / 2, s.cy};
-    c.round({foot.left, s.cy - px(42), foot.left + px(28), s.cy - px(14)}, px(14), ui::kActive);
-    c.symbol(0xE77B, {foot.left, s.cy - px(42), foot.left + px(28), s.cy - px(14)}, ui::kText, 14);
-    c.text(user, {foot.left + px(38), foot.top, foot.right, foot.bottom}, ui::kText, ui::font(12));
+    if (const uint32_t *face = portrait(px(32))) {
+        c.portrait(face, foot.left - px(2), s.cy - px(44), px(32));
+    } else {
+        c.round({foot.left, s.cy - px(42), foot.left + px(28), s.cy - px(14)}, px(14), ui::kActive);
+        c.symbol(0xE77B, {foot.left, s.cy - px(42), foot.left + px(28), s.cy - px(14)}, ui::kText, 14);
+    }
+    c.text(ui::user_name().c_str(), {foot.left + px(38), foot.top, foot.right, foot.bottom}, ui::kText, ui::font(12));
     c.symbol(0xE7E8, power_button(), ui::kText, 16);
     c.panel(px(8), ui::kBorder);
     const int at = std::min<int>(text.left + typed.cx, text.right);
@@ -518,11 +543,14 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 SetTimer(w, kGlide, 15, nullptr);
             }
             if (!click) return 0;
-            RECT power = power_button(), search = search_box();
+            RECT power = power_button(), search = search_box(), user = user_button();
             POINT p{x, y};
             caret(PtInRect(&search, p));
             if (PtInRect(&power, p)) {
                 power_menu(w, Canvas::on_screen(w, {power.right, power.top}));
+            } else if (PtInRect(&user, p)) {
+                hide();
+                ui::to_android(L"menu", L"profile");
             } else if (int item = item_at(x, y); item >= 0) {
                 launch(item);
             }

@@ -28,6 +28,8 @@ public:
     void text(const wchar_t *text, RECT r, COLORREF color, HFONT font, UINT format = 0);
     void icon(HICON icon, int x, int y, int size);
     void picture(const Canvas &from, int x, int y);
+    // Pixels as wallpaper::load gives them, size by size of them, in a circle.
+    void portrait(const uint32_t *pixels, int x, int y, int size);
     // A character of Windows' symbol font, in the middle of r.
     void symbol(wchar_t c, RECT r, COLORREF color, int size);
     // Makes the picture a floating panel: round corners, a thin border, and nothing around it.
