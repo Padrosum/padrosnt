@@ -89,6 +89,8 @@ yardimcilar() {
         to=$1/Windows/Fonts/${f##*/}
         [ ! -f "$f" ] || [ ! -d "$1/Windows/Fonts" ] || cmp -s "$f" "$to" || cp "$f" "$to"
     done
+    f=$here/wallpaper/padros.jpg to=$1/Windows/Web/Wallpaper/PadrosNT/padros.jpg
+    [ ! -f "$f" ] || [ ! -d "$1/Windows/Web" ] || cmp -s "$f" "$to" || { mkdir -p "${to%/*}" && cp "$f" "$to"; }
 }
 
 kur() {

@@ -13,11 +13,10 @@ onların sistem çağrılarına kullanıcı alanında çalışan bir NT çekirde
 ## Kurulum
 
 ```bash
-gh api repos/Padrosum/padrosnt/contents/kur.sh -H "Accept: application/vnd.github.raw" | bash
+curl -fsSL https://raw.githubusercontent.com/Padrosum/padrosnt/main/kur.sh | bash
 ```
 
-Depo gizli olduğu için önce GitHub CLI ile giriş yapılmış olmalı (`gh auth login`). Root gerekmez. Program `~/.local/lib/padrosnt`
-içine kurulur, `padrosnt` komutu ve uygulama menüsündeki **PadrosNT** ile **PadrosNT Masaüstü** eklenir.
+Root gerekmez. Program `~/.local/lib/padrosnt` içine kurulur, `padrosnt` komutu ve uygulama menüsündeki **PadrosNT** ile **PadrosNT Masaüstü** eklenir.
 
 İlk açılışta dili ve lisans onayını sorar, Windows 11 Pro x64'ü (6-7 GB) doğrudan Microsoft'tan indirir, SHA-256 özetini denetler ve
 kurar. Yarım kalan indirme kaldığı yerden sürer. Windows 11 lisansı senin sorumluluğundadır; bu depoda Windows'a ait dosya yoktur.
@@ -27,6 +26,7 @@ kurar. Yarım kalan indirme kaldığı yerden sürer. Windows 11 lisansı senin 
 | İşlemci | x86-64 |
 | Ekran | Wayland oturumu (Hyprland ve KWin'de denendi) |
 | Disk | Windows için yaklaşık 5 GB, kurulum sırasında 14 GB'a kadar |
+| Ekran kartı | İsteğe bağlı: Vulkan 1.1 ya da üstü (AMD Radeon ve RADV ile denendi) |
 | Başlatıcı pencere | GTK 4, libadwaita, PyGObject; yoksa zenity ya da terminal kullanılır |
 
 Aynı komut güncelleme de yapar. Kaldırmak için depodaki `./kur.sh --kaldir`; Windows ve içindeki dosyalar silinmez.
@@ -44,7 +44,11 @@ padrosnt --durdur             # Windows'u kapat
 - **Program kurmak:** kurulum dosyasına Dosya Gezgini'nde çift tıkla. Linux'taki dosyaların `Z:` sürücüsündedir.
 - **Görüntü ayarları:** masaüstüne sağ tıkla ve "Görüntü ayarları"nı seç. Çözünürlük, ölçek ve tam ekran Windows açıkken değişir.
   Tam ekrana klavyeden Ctrl+Alt+Enter ile girilir ve çıkılır.
-- **Padros yazı tipi:** [padros-font](https://github.com/Padrosum/padros-font) Regular ve Bold, Windows'a kendiliğinden kurulur.
+- **Ekran kartı:** Direct3D 10 ve 11 ile OpenGL, Linux'taki Vulkan sürücüsü üzerinden ekran kartında çizilir. Vulkan yoksa ya da
+  `POCKETNT_GPU=0` ile açılırsa işlemci çizer.
+- **Padros görünümü:** Başlat menüsü ve görev çubuğu [padros-font](https://github.com/Padrosum/padros-font) ile ve PadrosNT'nin
+  renkleriyle gelir. Yazı tipi bütün Windows programlarında da seçilebilir. Seçtiğin bir duvar kâğıdı varsa o kalır; PadrosNT'ninki
+  `C:\Windows\Web\Wallpaper\PadrosNT\padros.jpg` dosyasıdır.
 - Masaüstü ile tek tek pencereler aynı anda çalışmaz; birinden ötekine geçmeden önce Windows'u kapat.
 
 > **Güvenlik:** Windows programları senin hesabınla çalışır ve `Z:` üzerinden bütün dosyalarına erişebilir. Bu bir yalıtım değildir,
@@ -60,23 +64,25 @@ padrosnt --durdur             # Windows'u kapat
 | WinMerge | Kurulum sihirbazı açılıyor |
 | Dosya Gezgini, Not Defteri, Komut İstemi, PowerShell, Görev Yöneticisi, Kayıt Defteri, Denetim Masası | Açılıyor |
 
-**Eksikler:** ekran kartı desteği yok, çizimi işlemci yapar. Microsoft Store uygulamaları ve 32 bit Not Defteri açılmıyor.
-Ses ve oyunlar denenmedi.
+Ses denendi.
+
+**Eksikler:** Firefox sayfaları hâlâ işlemciyle çizer. Direct3D 12 işlemcide çizilir, Windows için yazılmış Vulkan programları çalışmaz. Microsoft Store uygulamaları ve 32 bit
+Not Defteri açılmıyor. Oyunlar denenmedi.
 
 ## Derleme
 
 Gereken paketler ve ayrıntılar [README_LINUX.md](README_LINUX.md) içinde. Kısaca:
 
 ```bash
-./linux/build_linux.sh                                       # çekirdek, kurucu, Wayland penceresi, ses
+./linux/build_linux.sh                                       # çekirdek, kurucu, Wayland penceresi, ses, ekran kartı
 PNT_TARGET=x86_64-windows-gnu ./scripts/build_shell.sh       # masaüstü kabuğu (zig 0.17)
-mkdir -p build/linux-x64/windows/System32
-cp build/guest/pntshell.exe build/linux-x64/windows/System32/
-./scripts/paketle.sh 0.1.2                                   # kurulum paketi
+PNT_X64=1 ./scripts/build_driver.sh                          # Windows sürücüleri: Direct3D, OpenGL, ses, arayüz (zig 0.17)
+w=build/linux-x64/windows; mkdir -p $w/System32 $w/SysWOW64
+cp build/guest/pntshell.exe $w/System32/
+for d in d3d gl audio ui sxs; do cp build/guest/pnt$d.dll $w/System32/; cp build/guest/pnt${d}32.dll $w/SysWOW64/pnt$d.dll; done
+./scripts/paketle.sh 0.2.0                                   # kurulum paketi
 ./kur.sh --paket build/paket/padrosnt-linux-x64.tar.gz       # paketi kur
 ```
-
-`paketle.sh`, `build/linux-x64/windows` altında ses ve arayüz için `pntaudio.dll`, `pntui.dll` ve `pntsxs.dll` dosyalarını da bekler.
 
 | Klasör | İçinde ne var |
 | --- | --- |
@@ -86,6 +92,8 @@ cp build/guest/pntshell.exe build/linux-x64/windows/System32/
 | `app/`, `macos/` | PocketNT'nin Android ve Mac uygulamaları; PadrosNT kullanmaz |
 
 ## Kaynaklar ve lisans
+
+PadrosNT'deki sorunları [bu depoda](https://github.com/Padrosum/padrosnt/issues) bildir, PocketNT'ye değil.
 
 - [PocketNT](https://github.com/everettjf/PocketNT) 0.3.3, everettjf ve katkıcıları. Kendi tanıtımı: [README_POCKETNT.md](README_POCKETNT.md)
 - Linux x86-64 ve Wayland desteği: [andyching168](https://github.com/andyching168/PocketNT)

@@ -59,7 +59,13 @@ bool have_gpu() {
         const char* v = std::getenv("POCKETNT_GPU");  // 0: do without it
         if ((v && *v == '0') || !gpu_available()) return false;
         ResolvedPath rp;
-        return nt_success(resolve_nt_path(u"\\??\\C:\\Windows\\System32\\pntd3d.dll", rp)) && rp.exists;  // and the driver
+        if (!nt_success(resolve_nt_path(u"\\??\\C:\\Windows\\System32\\pntd3d.dll", rp)) || !rp.exists) return false;  // and the driver
+#ifndef __ANDROID__
+        // A computer may have no Vulkan driver, or only one that uses the processor: pntgpu then knows no GPU, and there is WARP.
+        return host_gpu_info().valid;
+#else
+        return true;
+#endif
     }();
     return yes;
 }
@@ -317,7 +323,7 @@ NTSYS(NtGdiDdDDIQueryAdapterInfo) {
         if (query_type == 3) return answer(gpu ? u"C:\\Windows\\System32\\pntd3d.dll" : u"C:\\Windows\\System32\\d3d10warp.dll");
         if (query_type == 2) return answer(u"C:\\Windows\\System32");
         if (query_type == 1 || query_type == 0) {
-            std::u16string driver_version = u"10." + widen(std::to_string(g_config.build)) + u".1.0";
+            std::u16string driver_version = display_driver_version();
             if (want == u"DRIVERDESC" || want == u"HARDWAREINFORMATION.ADAPTERSTRING" || want == u"HARDWAREINFORMATION.CHIPTYPE")
                 return answer(adapter_name(gpu));
             if (want == u"PROVIDERNAME") return answer(u"PocketNT");

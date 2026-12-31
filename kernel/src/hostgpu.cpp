@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "../../driver/common/protocol.hpp"
+#include "boot.hpp"
 #include "hostinfo.hpp"
 #include "log.hpp"
 #include "spawn.hpp"
@@ -111,6 +112,14 @@ HostGpuInfo probe() {
 const HostGpuInfo& host_gpu_info() {
     static const HostGpuInfo info = probe();
     return info;
+}
+
+std::u16string display_driver_version() {
+#ifdef __ANDROID__
+    return u"10." + widen(std::to_string(g_config.build)) + u".1.0";
+#else
+    return u"32.0." + widen(std::to_string(g_config.build)) + u".1000";
+#endif
 }
 
 std::u16string host_gpu_name() {

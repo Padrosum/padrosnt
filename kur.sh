@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PadrosNT kolay kurulum. Root gerekmez; aynı komut günceller, kurulu Windows'a dokunmaz.
-#   gh api repos/Padrosum/padrosnt/contents/kur.sh -H "Accept: application/vnd.github.raw" | bash
+#   curl -fsSL https://raw.githubusercontent.com/Padrosum/padrosnt/main/kur.sh | bash
 #   ./kur.sh [--paket DOSYA]     DOSYA: scripts/paketle.sh çıktısı (yanında .sha256 olmalı)
 #   ./kur.sh --kaldir            programı kaldırır; Windows ve içindeki dosyalar kalır
 set -euo pipefail
@@ -28,9 +28,10 @@ main() {
     [ ! -e "$komut" ] || [ -L "$komut" ] || hata "$komut var ve PadrosNT'nin değil."
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     if [ -z "$paket" ]; then
-        command -v gh >/dev/null || hata "Depo gizli olduğu için GitHub CLI gerekiyor: gh kur, sonra 'gh auth login'."
         echo "PadrosNT indiriliyor..."
-        gh release download -R "$repo" -p "$ad*" -D "$tmp" || hata "İndirilemedi. 'gh auth status' ile oturumunu denetle."
+        for t in "$ad" "$ad.sha256"; do
+            curl -fL --retry 3 --progress-bar -o "$tmp/$t" "https://github.com/$repo/releases/latest/download/$t" || hata "İndirilemedi: $t"
+        done
         paket=$tmp/$ad
     fi
     [ "$(sha256sum <"$paket" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$paket.sha256")" ] || hata "Paket bozuk: SHA-256 tutmuyor."
@@ -48,6 +49,8 @@ main() {
 
     eksik=$(ldd "$app"/build/linux-x64/pnt{wayland,sound,setup} "$app/build/linux-x64/pocketnt" | awk '/not found/ { print $1 }' | sort -u | xargs)
     [ -z "$eksik" ] || echo "Eksik kitaplıklar: $eksik"
+    [ ! -e "$app/build/linux-x64/pntgpu" ] || ! ldd "$app/build/linux-x64/pntgpu" | grep -q 'not found' ||
+        echo "Ekran kartı desteği için Vulkan gerekiyor (Arch: vulkan-icd-loader ve kartının sürücüsü, Ubuntu: libvulkan1 mesa-vulkan-drivers). O gelene kadar işlemci çizer."
     for t in curl python3; do command -v $t >/dev/null || eksik+=" $t"; done
     python3 -Ic 'import gi; gi.require_version("Adw", "1"); from gi.repository import Adw' 2>/dev/null || { eksik+=" gtk"; echo "Başlatıcı pencere için GTK 4, libadwaita ve PyGObject gerekiyor."; }
     if [ -n "$eksik" ]; then

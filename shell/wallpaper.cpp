@@ -62,9 +62,16 @@ void paint() {
     wchar_t path[MAX_PATH] = L"";
     DWORD size = sizeof path;
     RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper", RRF_RT_REG_SZ, nullptr, path, &size);
-    if (!path[0]) {
-        GetWindowsDirectoryW(path, MAX_PATH);
-        lstrcatW(path, L"\\Web\\Wallpaper\\Windows\\img0.jpg");
+    // Without a picture of the user's: PadrosNT's own (linux/wallpaper), or else Windows'.
+    wchar_t windows[MAX_PATH], first[MAX_PATH];
+    GetWindowsDirectoryW(windows, MAX_PATH);
+    lstrcpyW(first, windows);
+    lstrcatW(first, L"\\Web\\Wallpaper\\Windows\\img0.jpg");
+    // The image's own registry has it with the letter of the drive that Windows was made on.
+    if (!path[0] || (path[1] == L':' && !lstrcmpiW(path + 2, first + 2))) {
+        lstrcpyW(path, windows);
+        lstrcatW(path, L"\\Web\\Wallpaper\\PadrosNT\\padros.jpg");
+        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) lstrcpyW(path, first);
     }
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
     HDC dc = GetDC(GetDesktopWindow());

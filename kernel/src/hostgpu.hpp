@@ -30,4 +30,8 @@ const HostGpuInfo& host_gpu_info();
 // The GPU's name as a Windows string, empty if it could not be found.
 std::u16string host_gpu_name();
 
+// The version of its driver, as Windows writes them. Programs keep lists of old drivers of the makers of computers' GPUs, by numbers
+// that begin with the version of the driver model: 32 is that of Windows 11 24H2 (WDDM 3.2).
+std::u16string display_driver_version();
+
 }  // namespace pn

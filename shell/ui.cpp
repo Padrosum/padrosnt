@@ -43,6 +43,10 @@ void load_theme() {
         kBar = RGB(243, 243, 243), kPanel = RGB(255, 255, 255), kBorder = RGB(200, 200, 200), kHover = RGB(229, 229, 229);
         kActive = RGB(212, 212, 212), kField = RGB(255, 255, 255), kText = RGB(27, 27, 27);
         kFaint = RGB(96, 96, 96), kAccent = RGB(0, 103, 192), kAlert = RGB(255, 208, 160);
+    } else if (wcscmp(name, L"dark")) {  // PadrosNT's own, where nobody has said dark or light: the colours of its icon
+        kBar = RGB(27, 16, 38), kPanel = RGB(36, 22, 50), kBorder = RGB(74, 50, 98), kHover = RGB(56, 36, 77);
+        kActive = RGB(74, 48, 100), kField = RGB(27, 16, 38), kText = RGB(255, 243, 228);
+        kFaint = RGB(186, 164, 200), kAccent = RGB(255, 138, 61), kAlert = RGB(128, 58, 24);
     } else {
         kBar = RGB(28, 28, 28), kPanel = RGB(36, 36, 36), kBorder = RGB(66, 66, 66), kHover = RGB(56, 56, 56);
         kActive = RGB(66, 66, 66), kField = RGB(28, 28, 28), kText = RGB(242, 242, 242);
@@ -77,6 +81,18 @@ void init() {
     metrics.cbSize = sizeof metrics;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0);
     g_base = metrics.lfMessageFont;
+    // Start and the taskbar are written in Padros where the system has it (linux/fonts); GDI takes what it lacks from others.
+    LOGFONTW padros{};
+    padros.lfCharSet = DEFAULT_CHARSET;
+    lstrcpyW(padros.lfFaceName, L"Padros");
+    bool there = false;
+    HDC screen = GetDC(nullptr);
+    EnumFontFamiliesExW(screen, &padros, [](const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM found) {
+        *reinterpret_cast<bool *>(found) = true;
+        return 0;
+    }, reinterpret_cast<LPARAM>(&there), 0);
+    ReleaseDC(nullptr, screen);
+    if (there) lstrcpyW(g_base.lfFaceName, padros.lfFaceName);
 }
 
 int px(int v) { return MulDiv(v, g_dpi, 96); }

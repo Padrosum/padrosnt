@@ -1,5 +1,8 @@
 # Security
 
+This is PadrosNT, a changed version of PocketNT. Report what concerns only PadrosNT in
+[its own repository](https://github.com/Padrosum/padrosnt/security); the rest of this page is PocketNT's.
+
 ## What to expect
 
 Programs run with the rights of the Android app that hosts them, and nothing more: Android's own sandbox is the boundary.

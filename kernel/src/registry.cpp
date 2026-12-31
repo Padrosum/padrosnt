@@ -1741,7 +1741,7 @@ static void load_display_keys() {
         std::snprintf(id_buf, sizeof id_buf, "PCI\\VEN_%04X&DEV_%04X&SUBSYS_00000000&REV_00",
                       hw.valid ? hw.vendor_id : 0x1010u, hw.valid ? hw.device_id : 0x4E54u);
         const std::u16string match_id = widen(id_buf);
-        const std::u16string ver = u"10." + widen(std::to_string(g_config.build)) + u".1.0";
+        const std::u16string ver = display_driver_version();
         const std::u16string bios = hw.valid ? u"PocketNT Vulkan " + widen(hw.driver_name + (hw.driver_info.empty() ? "" : " " + hw.driver_info))
                                              : std::u16string(u"PocketNT");
         const u64 dedicated = std::min<u64>(host_memory().total / 8, 1ull << 30) & ~u64{0xFFFFF};

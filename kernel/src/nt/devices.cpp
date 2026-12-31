@@ -86,9 +86,18 @@ std::vector<ListedDevice> find_devices() {
     for (u32 i = 0; i < g_config.cpus; ++i) add({u"PROCESSOR", kProcessor, u"Processor", u"ARM64 Processor", widen(cpu.name), widen(cpu.vendor)});
     // The names that Direct3D has for the adapter, and EnumDisplayDevices.
     const auto [adapter, id] = win32k::dxgk::shown_adapter();
-    ListedDevice& disp = add({id, kDisplay, u"Display", adapter, u"", u"PocketNT"});
+    std::u16string kind = id;
+#ifndef __ANDROID__
+    // A computer's GPU is a PCI device. Programs (Firefox) look for it by the name that EnumDisplayDevices has, to know its driver.
+    if (win32k::gpu_enabled()) {
+        char pci[64];
+        std::snprintf(pci, sizeof pci, "PCI\\VEN_%04X&DEV_%04X&SUBSYS_00000000&REV_00", host_gpu_info().vendor_id, host_gpu_info().device_id);
+        kind = widen(pci);
+    }
+#endif
+    ListedDevice& disp = add({kind, kDisplay, u"Display", adapter, u"", u"PocketNT"});
     disp.values[0].second += u'\0' + std::u16string(u"ROOT\\DISPLAY");
-    const std::u16string drv_ver = u"10." + widen(std::to_string(g_config.build)) + u".1.0";
+    const std::u16string drv_ver = display_driver_version();
     disp.driver.push_back({u"DriverVersion", drv_ver});
     disp.driver.push_back({u"DriverDate", u"1-1-2026"});
     if (win32k::gpu_enabled()) {
@@ -463,7 +472,7 @@ NTSTATUS cmapi_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& in
         RegistryLock lk;
         std::shared_ptr<RegNode> n;
         a = failed(st::NO_MORE_ENTRIES);
-        if (kind == kDevice && index < 3) a = text(index == 2 ? u"DISPLAY" : index ? u"ROOT" : u"HTREE");  // what devices are named after
+        if (kind == kDevice && index < (win32k::gpu_enabled() ? 4 : 3)) a = text(index == 3 ? u"PCI" : index == 2 ? u"DISPLAY" : index ? u"ROOT" : u"HTREE");  // what devices are named after
         if (kind == kClass && nt_success(reg_open(std::u16string(kControlSet) + u"Control\\Class", false, n))) {
             reg_load(*n);
             if (index < n->kids.size()) a = text(reg_kid(*n, index)->name);

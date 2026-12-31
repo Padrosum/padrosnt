@@ -45,6 +45,12 @@ zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -fm
 rm -f build/guest/pntui$to.lib build/guest/pntui$to.pdb
 echo "[driver] build/guest/pntui$to.dll"
 }
+if [ -n "${PNT_X64:-}" ]; then  # for Windows for x64: its own have no number in their names
+    build x86_64 "" & a=$!
+    build x86 32 & b=$!
+    wait $a && wait $b
+    exit
+fi
 build aarch64 "" & a=$!
 build x86_64 64 & b=$!
 build x86 32 & c=$!

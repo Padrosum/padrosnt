@@ -53,7 +53,7 @@ sudo dnf install -y \
 sudo apt install -y \
   cmake ninja-build g++ pkg-config \
   libwayland-dev wayland-protocols libxkbcommon-dev \
-  libasound2-dev wimtools \
+  libasound2-dev wimtools libvulkan-dev \
   python3-gi gir1.2-glib-2.0
 ```
 
@@ -63,6 +63,7 @@ sudo pacman -S --needed \
   cmake ninja gcc pkgconf \
   wayland wayland-protocols libxkbcommon \
   alsa-lib wimlib \
+  vulkan-headers vulkan-icd-loader \
   python-gobject
 ```
 
@@ -79,6 +80,7 @@ This builds:
 - `build/linux-x64/pntsetup` (Windows ISO rootfs extractor)
 - `build/linux-x64/pntwayland` (Native Wayland display/input/clipboard client)
 - `build/linux-x64/pntsound` (Optional ALSA/PipeWire audio server)
+- `build/linux-x64/pntgpu` (Optional Vulkan process behind Direct3D and OpenGL)
 
 ---
 

@@ -16,6 +16,12 @@ cmake -S "$REPO/kernel" -B "$BUILD" "${GENERATOR_ARGS[@]}" -DCMAKE_BUILD_TYPE=Re
 
 echo "==> Building pocketnt and pntsetup"
 cmake --build "$BUILD" --target pocketnt pntsetup -j"$JOBS"
+if cmake --build "$BUILD" --target help | grep -q pntgpu; then
+    echo "==> Building pntgpu (Vulkan)"
+    cmake --build "$BUILD" --target pntgpu -j"$JOBS"
+else
+    echo "==> Skipping pntgpu (Vulkan loader or headers not found, or older than 1.3.274)"
+fi
 
 echo "==> Generating Wayland client protocol headers/sources"
 WP_DIR="$(pkg-config --variable=pkgdatadir wayland-protocols 2>/dev/null || echo /usr/share/wayland-protocols)"

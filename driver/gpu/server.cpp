@@ -8,7 +8,11 @@
 //
 // `pntgpu --probe` only finds out whether the driver has what this takes, and draws a little to be sure. It prints
 // what it is, and in the end "ok" or "no" and the reason; a driver that crashes ends it before that.
+#ifdef __ANDROID__
 #include <android/hardware_buffer.h>
+#else
+#include "hardware_buffer_none.hpp"
+#endif
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <pthread.h>
@@ -183,15 +187,30 @@ u32 memory_type(u32 bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoi
     return t;
 }
 
+// The first real GPU: a computer may have a processor that plays one (llvmpipe) among them, and WARP is better at that.
+VkPhysicalDevice pick_device(VkInstance instance) {
+    u32 n = 0;
+    vkEnumeratePhysicalDevices(instance, &n, nullptr);
+    std::vector<VkPhysicalDevice> all(n);
+    if (n && vkEnumeratePhysicalDevices(instance, &n, all.data()) < 0) return VK_NULL_HANDLE;
+    all.resize(n);
+    for (VkPhysicalDevice d : all) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(d, &p);
+        if (p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) return d;
+    }
+    return VK_NULL_HANDLE;
+}
+
 void init_device() {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ic.pApplicationInfo = &app;
     VK(vkCreateInstance(&ic, nullptr, &g_instance));
-    u32 n = 1;
-    vkEnumeratePhysicalDevices(g_instance, &n, &g_physical);
-    if (!n) die("no Vulkan device");
+    u32 n = 0;
+    g_physical = pick_device(g_instance);
+    if (!g_physical) die("no Vulkan device");
     vkGetPhysicalDeviceProperties(g_physical, &g_props);
     if (g_probe) {
         auto v = g_props.apiVersion;
@@ -873,15 +892,25 @@ struct CacheRanges {
     void sync() {
         if (spans.empty()) return;
         std::sort(spans.begin(), spans.end(), [](auto a, auto b) { return a.first < b.first; });
+#ifdef __x86_64__
+        const uintptr_t line = 64;
+        auto flush = [](uintptr_t at) { asm volatile("clflush (%0)" :: "r"(at) : "memory"); };
+#else
         uintptr_t ctr;
         asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
         const uintptr_t line = 4u << ((ctr >> 16) & 15);  // DminLine, in words
+        auto flush = [](uintptr_t at) { asm volatile("dc civac, %0" :: "r"(at) : "memory"); };
+#endif
         uintptr_t next = 0;
         for (auto s : spans) {
             next = std::max(next, s.first & ~(line - 1));
-            for (; next < s.end; next += line) asm volatile("dc civac, %0" :: "r"(next) : "memory");
+            for (; next < s.end; next += line) flush(next);
         }
+#ifdef __x86_64__
+        asm volatile("mfence" ::: "memory");
+#else
         asm volatile("dsb sy" ::: "memory");
+#endif
         spans.clear();
     }
 };
@@ -2371,6 +2400,35 @@ VkBufferImageCopy region(const TransferCmd& c, const Image& im) {
     return r;
 }
 
+// Where 24 bits of depth are 32 (g_no_d24), the program's are still the lower 24 of each word: Vulkan copies floats.
+bool other_depth(const Image& im) { return g_no_d24 && im.is.format >= 44 && im.is.format <= 47; }
+
+void upload_depth(const TransferCmd& k, const Image& im) {
+    auto [buffer, p] = scratch(u64(k.w) * k.h * k.d * 4);
+    auto* to = static_cast<float*>(p);
+    std::vector<u32> line(k.w);
+    for (u32 z = 0; z < k.d; ++z)
+        for (u32 y = 0; y < k.h; ++y) {
+            memcpy(line.data(), g_arenas[k.at.arena].map + k.at.offset + u64(z) * k.slice_pitch + u64(y) * k.row_pitch, u64(k.w) * 4);
+            for (u32 v : line) *to++ = float(v & 0xFFFFFF) / 16777215.0f;
+        }
+    VkBufferImageCopy r = region(k, im);
+    r.bufferOffset = 0, r.bufferRowLength = r.bufferImageHeight = 0;
+    vkCmdCopyBufferToImage(g_cmd, buffer, im.image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+}
+
+// After the copy, and before the program is told of it.
+void read_depth(const TransferCmd& k) {
+    std::vector<u32> line(k.w);
+    for (u32 z = 0; z < k.d; ++z)
+        for (u32 y = 0; y < k.h; ++y) {
+            u8* at = g_arenas[k.at.arena].map + k.at.offset + u64(z) * k.slice_pitch + u64(y) * k.row_pitch;
+            memcpy(line.data(), at, u64(k.w) * 4);
+            for (u32& v : line) v = u32(std::lround(double(std::clamp(std::bit_cast<float>(v), 0.0f, 1.0f)) * 0xFFFFFF));
+            memcpy(at, line.data(), u64(k.w) * 4);
+        }
+}
+
 void upload_decoded(const TransferCmd& k, const Image& im) {
     static constexpr u32 kTexel[8] = {0, 4, 4, 4, 1, 2, 8, 4};
     u32 which = im.format.decode, texel = kTexel[which], block = im.format.bytes, bw = (k.w + 3) / 4, bh = (k.h + 3) / 4, row = bw * 4 * texel;
@@ -2774,6 +2832,10 @@ void run(const Command* c) {
             else log("[gpu] reading back format %u is not implemented", im->is.format);
             break;
         }
+        if (up && other_depth(*im)) {
+            upload_depth(k, *im), g_dirty = true;
+            break;
+        }
         auto r = region(k, *im);
         if (g_arenas[k.at.arena].sync_cache && k.w && k.h && k.d) {
             // A subrectangle may start part way into a row. Stop at the last block copied.
@@ -2797,6 +2859,7 @@ void run(const Command* c) {
             g_now->read_size.push_back(bytes);
         }
         g_dirty = true;
+        if (!up && other_depth(*im)) flush_and_wait(), read_depth(k);
         break;
     }
     case Op::CopyBuffer: {
@@ -3330,17 +3393,11 @@ static DeviceInfo query_device_info() {
     VkInstance instance = VK_NULL_HANDLE;
     if (vkCreateInstance(&ic, nullptr, &instance) != VK_SUCCESS || !instance) return out;
 
-    u32 count = 0;
-    if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS || !count) {
+    VkPhysicalDevice physical = pick_device(instance);
+    if (!physical) {
         vkDestroyInstance(instance, nullptr);
         return out;
     }
-    std::vector<VkPhysicalDevice> devices(count);
-    if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) != VK_SUCCESS || !count) {
-        vkDestroyInstance(instance, nullptr);
-        return out;
-    }
-    VkPhysicalDevice physical = devices[0];
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(physical, &props);
 
