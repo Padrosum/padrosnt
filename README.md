@@ -1,160 +1,97 @@
-> **PadrosNT**: bu depo PocketNT'nin x86-64 Linux için değiştirilmiş bir sürümüdür; kurulum ve kullanım: [README_LINUX.md](README_LINUX.md).
-> Aşağıdaki metin, tabanı olan PocketNT'nin kendi tanıtımıdır.
+<img src="linux/padrosnt.svg" width="96" height="96" alt="PadrosNT simgesi: koyu zeminde turuncu P harfi">
 
-<img src="site/static/icon.svg" width="96" height="96" alt="The PocketNT icon: the Android robot with a window in its body">
+# PadrosNT
 
-# PocketNT
+**Linux'ta tam bir Windows masaüstü: Başlat menüsü, görev çubuğu, program kurma. Sanal makine yok.**
 
-**Run Windows programs on Android: ARM64 natively, x64 and 32-bit x86 with Windows' own translator.**
+PadrosNT, Windows programlarını x86-64 Linux'ta (Wayland) sıradan süreçler olarak çalıştırır. Microsoft'un kendi DLL'lerini yükler,
+onların sistem çağrılarına kullanıcı alanında çalışan bir NT çekirdeği yanıt verir. Android için yazılan
+[PocketNT](https://github.com/everettjf/PocketNT) 0.3.3'ün değiştirilmiş bir sürümüdür; PocketNT'nin yazarlarıyla bağı yoktur.
 
-PocketNT is a user-mode NT kernel. It loads unmodified Windows programs and Microsoft's own DLLs
-into ordinary Android processes, where ARM64 code runs directly on the phone's CPU, and it answers the
-system calls they make. There is no virtual machine. Programs for Intel and AMD (x64 and 32-bit x86) run too: Windows 11 for Arm brings
-a translator for them, Prism, and PocketNT runs it.
+![PadrosNT masaüstü ve Başlat menüsü](docs/images/padrosnt-masaustu.png)
 
-[![Watch the video on YouTube: PocketNT 0.2.0 runs x64 Windows programs on a Pixel 10 Pro](site/static/images/video-x64.jpg)](https://youtu.be/5ws9RY33JBY)
+## Kurulum
 
-**New in 0.3.2 and 0.3.3**: many repairs from what people reported, x64 programs that start faster from the second time on, a keyboard with all the keys of a PC, sleep, and the GPU in Task Manager. 0.3.1 repaired torn pictures, as in OpenTTD. 0.3.0 brought OpenGL up to 3.3 on the phone's GPU, for games such as SuperTuxKart and Luanti, and game controllers. 0.2.13 brought less memory for each program, and Task Manager shows how busy the processor is. 0.2.12 opens documents in Word, Excel and PowerPoint, to read them, and brought an external screen with the phone as its touchpad. 0.2.11 repaired many programs that stopped or looked wrong, among them PotPlayer, ShareX and Laragon. 0.2.10 brought Visual Studio 2026 with C++ and MFC, and Discord up to its sign-in. 0.2.9 brought a quick Start, less memory, portrait or landscape, single keys on the screen for games, and the GPU on more phones. 0.2.8 made the download of Windows go on over a bad connection, and 0.2.7 brought a clearer menu, programs that follow a dark Android, and help when Android ends Windows. The video above shows x64 programs, new in 0.2.0 (1:40). The first video shows the way
-[from the download of Windows to its desktop](https://youtu.be/SWrLO1bKi5s) (1:49):
+```bash
+gh api repos/Padrosum/padrosnt/contents/kur.sh -H "Accept: application/vnd.github.raw" | bash
+```
 
-[<img src="site/static/images/video.jpg" width="320" alt="Watch the first video on YouTube: PocketNT 0.1.0, from the download of Windows to its programs">](https://youtu.be/SWrLO1bKi5s)
+Depo gizli olduğu için önce GitHub CLI ile giriş yapılmış olmalı (`gh auth login`). Root gerekmez. Program `~/.local/lib/padrosnt`
+içine kurulur, `padrosnt` komutu ve uygulama menüsündeki **PadrosNT** ile **PadrosNT Masaüstü** eklenir.
 
-![Explorer on a Pixel 10 Pro](site/static/images/explorer.jpg)
+İlk açılışta dili ve lisans onayını sorar, Windows 11 Pro x64'ü (6-7 GB) doğrudan Microsoft'tan indirir, SHA-256 özetini denetler ve
+kurar. Yarım kalan indirme kaldığı yerden sürer. Windows 11 lisansı senin sorumluluğundadır; bu depoda Windows'a ait dosya yoktur.
 
-| Start | Window switcher |
+> Görüntü ayarları, Padros yazı tipi ve Firefox kurulumunun düzeltmesi 0.1.2 sürümüyle geliyor; yayımlanan sürüm şu an 0.1.0.
+
+| Gereken | |
 | --- | --- |
-| ![The Start menu](site/static/images/start.jpg) | ![The window switcher over Task Manager](site/static/images/switcher.jpg) |
+| İşlemci | x86-64 |
+| Ekran | Wayland oturumu (Hyprland ve KWin'de denendi) |
+| Disk | Windows için yaklaşık 5 GB, kurulum sırasında 14 GB'a kadar |
+| Başlatıcı pencere | GTK 4, libadwaita, PyGObject; yoksa zenity ya da terminal kullanılır |
 
-| LibreOffice Calc, x64 | Audacity 4, x64 |
+Aynı komut güncelleme de yapar. Kaldırmak için depodaki `./kur.sh --kaldir`; Windows ve içindeki dosyalar silinmez.
+
+## Kullanım
+
+```bash
+padrosnt                      # başlatıcı pencere
+padrosnt --masaustu           # Windows masaüstü
+padrosnt ~/Downloads/kur.exe  # tek bir program, kendi penceresinde
+padrosnt --goruntu            # görüntü ayarları
+padrosnt --durdur             # Windows'u kapat
+```
+
+- **Program kurmak:** kurulum dosyasına Dosya Gezgini'nde çift tıkla. Linux'taki dosyaların `Z:` sürücüsündedir.
+- **Görüntü ayarları:** masaüstüne sağ tıkla ve "Görüntü ayarları"nı seç. Çözünürlük, ölçek ve tam ekran Windows açıkken değişir.
+  Tam ekrana klavyeden Ctrl+Alt+Enter ile girilir ve çıkılır.
+- **Padros yazı tipi:** [padros-font](https://github.com/Padrosum/padros-font) Regular ve Bold, Windows'a kendiliğinden kurulur.
+- Masaüstü ile tek tek pencereler aynı anda çalışmaz; birinden ötekine geçmeden önce Windows'u kapat.
+
+> **Güvenlik:** Windows programları senin hesabınla çalışır ve `Z:` üzerinden bütün dosyalarına erişebilir. Bu bir yalıtım değildir,
+> güvenmediğin programı açma.
+
+## Ne çalışıyor
+
+| Program | Durum |
 | --- | --- |
-| ![LibreOffice Calc for x64 with a table and a chart](site/static/images/calc-x64.jpg) | ![Audacity 4 for x64 plays a track](site/static/images/audacity-x64.jpg) |
+| Firefox | Kendi kurulum programıyla kuruluyor, siteleri açıyor |
+| 7-Zip | `.exe` ile kuruldu ve açıldı; `.msi` sihirbazı açılıyor |
+| Notepad++ (32 bit kurulum) | Kuruldu ve açıldı |
+| WinMerge | Kurulum sihirbazı açılıyor |
+| Dosya Gezgini, Not Defteri, Komut İstemi, PowerShell, Görev Yöneticisi, Kayıt Defteri, Denetim Masası | Açılıyor |
 
-![PowerShell on the desktop](site/static/images/powershell.jpg)
+**Eksikler:** ekran kartı desteği yok, çizimi işlemci yapar. Microsoft Store uygulamaları ve 32 bit Not Defteri açılmıyor.
+Ses ve oyunlar denenmedi.
 
-[Website](https://pocketnt.com) · [Software that runs](https://pocketnt.com/software) · [Discord](https://discord.gg/GJquA7AbEs) · [Telegram](https://t.me/pocketnt) · [Report a problem](https://github.com/everettjf/PocketNT/issues)
+## Derleme
 
-These pictures are from the app on a Pixel 10 Pro, with an English Windows.
+Gereken paketler ve ayrıntılar [README_LINUX.md](README_LINUX.md) içinde. Kısaca:
 
-## Status
+```bash
+./linux/build_linux.sh                                       # çekirdek, kurucu, Wayland penceresi, ses
+PNT_TARGET=x86_64-windows-gnu ./scripts/build_shell.sh       # masaüstü kabuğu (zig 0.17)
+mkdir -p build/linux-x64/windows/System32
+cp build/guest/pntshell.exe build/linux-x64/windows/System32/
+./scripts/paketle.sh 0.1.2                                   # kurulum paketi
+./kur.sh --paket build/paket/padrosnt-linux-x64.tar.gz       # paketi kur
+```
 
-PocketNT is young: 0.1.0 was its first public version, and many programs will not start yet.
+`paketle.sh`, `build/linux-x64/windows` altında ses ve arayüz için `pntaudio.dll`, `pntui.dll` ve `pntsxs.dll` dosyalarını da bekler.
 
-It has been tested on one device, a Pixel 10 Pro, with Windows 11 Pro 26H2 (build 26300.10251),
-in English, Chinese, Japanese, German and Arabic. We have no other phones to try it on, so this is where
-[your report](https://github.com/everettjf/PocketNT/issues) helps most.
-
-| Area | Works today |
+| Klasör | İçinde ne var |
 | --- | --- |
-| Phone | Setup on the phone alone, with the download of Windows, in 19 languages; the app in 25, touch, programs as Android windows, the phone's files as a drive |
-| Desktop | Icons, wallpaper, Recycle Bin, drag and drop, and a clipboard shared with Android |
-| Shell | PocketNT's own Start menu with search, taskbar, window switcher, notification area and notifications |
-| Folders | Explorer's windows: browse, copy, move, rename, delete, undo, properties, Control Panel |
-| Programs | Microsoft Edge, Firefox, Visual Studio Code, LibreOffice, Paint.NET, VLC, 7-Zip, Notepad++, Git, Node.js, Python and [more](docs/programs.md); Windows' own Notepad, Registry Editor and Task Manager |
-| x64 programs | Through Prism, with Direct3D 11 on the GPU and sound: LibreOffice, Audacity, Obsidian, qBittorrent, RetroArch, ScummVM, Chocolate Doom, MPC-HC, Notepad++, Node.js, Python and [more](docs/programs.md#for-x64) |
-| 32-bit programs (x86) | Through Prism too, with the 32-bit part of Windows: Firefox, 7-Zip, Notepad++, WinMerge, VLC, SumatraPDF and [more](docs/programs.md#for-x86-32-bit), and the many installers that are 32-bit programs |
-| Frameworks | .NET 10 and .NET Framework 4.8, with WinForms and WPF; PowerShell 5 and 7; Electron; web pages in programs (WebView2); management consoles such as Services and Event Viewer |
-| Installers | Windows Installer packages (MSI), with their entries in Start and in the list of programs |
-| Command line | `cmd.exe` and many of the System32 console tools, in a console window or over adb |
-| System | A user account that logs on, services, `lsass`, local RPC and COM, the phone's time zone |
-| Network | Sockets, DNS, HTTPS and `ping` |
-| Graphics | Direct3D 11 on the phone's GPU through Vulkan; Direct2D, DirectWrite and DirectComposition; Direct3D 9 and 12 on the processor |
-| Sound | Programs play and record through Android's audio |
+| `kernel/` | Kullanıcı alanında çalışan NT çekirdeği |
+| `shell/` | Başlat, görev çubuğu ve masaüstü (`pntshell.exe`) |
+| `linux/` | `padrosnt.sh`, başlatıcı, Wayland penceresi, ses, yazı tipi |
+| `app/`, `macos/` | PocketNT'nin Android ve Mac uygulamaları; PadrosNT kullanmaz |
 
-PocketNT runs ARM64 programs, since 0.2.0 also x64 ones, and since 0.2.5 32-bit ones (x86), with them the installers of many
-64-bit programs. Where a program has an ARM64 version, take that: it starts faster. [Programs that work](docs/programs.md) says more.
+## Kaynaklar ve lisans
 
-Not supported yet: Store and other packaged apps (the Windows 11 Start menu, taskbar and Settings are
-such apps), printing, AAC sound, and Windows' own firewall and task scheduler. The
-[roadmap](docs/roadmap.md) says what comes next and lists the known limits.
+- [PocketNT](https://github.com/everettjf/PocketNT) 0.3.3, everettjf ve katkıcıları. Kendi tanıtımı: [README_POCKETNT.md](README_POCKETNT.md)
+- Linux x86-64 ve Wayland desteği: [andyching168](https://github.com/andyching168/PocketNT)
+- PadrosNT'deki değişikliklerin dökümü: [README_LINUX.md](README_LINUX.md#kaynak-ve-değişiklikler)
 
-**On security.** Programs run with the rights of the Android app that hosts them, and nothing more.
-Inside, PocketNT does not enforce Windows' own boundaries: file permissions, restricted tokens and app
-containers are kept but not checked. A browser's sandbox starts, but protects less than it does on
-Windows. Do not use PocketNT to open what you do not trust.
-
-## Install
-
-You need an arm64 phone or tablet with Android 10 or later, about 14 GB of free space, and a license for Windows 11. No computer, no root.
-
-1. Download the APK from the [releases](https://github.com/everettjf/PocketNT/releases) and open it on the phone. [If Google Play Protect warns](docs/use.md#when-google-play-protect-warns).
-2. Choose the language of Windows, one of 19, and accept Microsoft's terms.
-3. Tap *Download and install*. The app contains no Windows files; it downloads Windows from Microsoft's server, 6.4 GB, checks it and installs it.
-
-[Install](docs/install.md) has the details, and what to do if it does not work.
-
-## Use
-
-A tap is a click, a long press a right click. One finger scrolls, two zoom. *Mouse* in the bar turns touches into a
-trackpad for a pointer drawn on the desktop, with a dock for its buttons and wheel. The keyboard appears when you tap
-where text goes. The button with three lines in the taskbar opens a menu with everything else: a window of its own for a program, the
-phone's storage as a drive, a report to copy when something fails.
-
-[Use](docs/use.md) goes through it, with files, displays, keyboards, and what the app asks of the network.
-
-## How it works
-
-![PocketNT's architecture, from top to bottom: unmodified programs; Windows' own DLLs; system calls, caught with seccomp; PocketNT with its kernel, drivers and shell; Android with the Linux kernel, Vulkan and AAudio](docs/images/architecture.svg)
-
-- **Loading.** PocketNT maps `ntdll.dll` and the program, sets up what Windows would, and lets
-  Microsoft's own loader do the rest.
-- **x64 programs.** Windows' DLLs have a second view for them, still ARM64 code, and only the program's own code goes through
-  Prism. PocketNT does for Prism what Windows' kernel does.
-- **System calls.** Each `svc` instruction in Windows code raises a signal, and PocketNT serves the
-  call. It reads the call numbers from the DLLs at start, so it is not tied to one Windows build.
-- **Processes.** Every Windows process is an Android process. Windows, registry changes and shared
-  kernel objects live in memory that all of them map.
-- **Memory.** The DLLs that programs have in common are in the phone's memory once.
-- **Shell.** The desktop's icons and folder windows are Microsoft's code. Start, the taskbar and
-  notifications are a small program of PocketNT's own.
-- **Graphics.** Microsoft's Direct3D runtime loads PocketNT's display driver, which draws with the
-  phone's Vulkan driver. Without a GPU, Microsoft's software renderer (WARP) takes over.
-
-[docs/architecture.md](docs/architecture.md) goes through each part.
-
-## Documentation
-
-Also on [pocketnt.com](https://pocketnt.com/docs/install), with a [blog](https://pocketnt.com/blog).
-
-- [Install](docs/install.md) and [use](docs/use.md)
-- [Programs that work](docs/programs.md): what was tried, where to get it, how to install it; also as [a list to search](https://pocketnt.com/software)
-- [The Windows image](docs/windows-image.md): where to get it, which files work
-- [Architecture](docs/architecture.md): how each part works
-- [Hardware reporting](docs/hardware.md): what Windows programs are told about the phone's CPU, GPU and memory
-- [Development](docs/development.md): build, run from a shell, debug, test
-- [Roadmap](docs/roadmap.md): what is done, what comes next, known limits
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
-
-## Clean room
-
-PocketNT is original work, written from public documentation, public structure layouts, and
-observation of what Windows programs ask for at run time. It contains no Microsoft code.
-
-## Thanks
-
-To [iDroid](https://github.com/tiann/iDroid), which runs iOS on Android. It showed that another system's programs can run
-natively on a phone, on a kernel made for them, and gave us the idea for PocketNT. The code here is our own.
-
-## License
-
-[GPL-3.0](LICENSE), with [additional terms](ADDITIONAL-TERMS.md) for the name and the icon. You may use, study, change and share PocketNT; what you distribute that is built on it has to be
-under the same license, with its source. The license covers PocketNT only. Windows and the programs you run have
-their own.
-
-### Name and icon
-
-Forks are welcome, under a name of their own. The license gives no right to the name PocketNT or to its icon, and the
-[additional terms](ADDITIONAL-TERMS.md), which belong to the license, say what a changed version that you publish has to do:
-
-- have a name of its own, not "PocketNT" with something added or a name like it, and an icon of its own. "Based on PocketNT" in the description is fine, and welcome;
-- have an application ID other than `com.pocketnt.app`: Android cannot install two apps with the same one, nor update one with the other;
-- say that it is a changed version, and what you changed, as the GPL requires.
-
-Please also let *Update* and *Report a problem* lead to your own repository (`Updates.java` and `Report.java`). Building PocketNT for
-yourself or for a pull request needs none of this. If your change would be useful to everybody, such as a translation, we would be glad to have it here.
-
-PocketNT is an independent project, not affiliated with or endorsed by Microsoft or Google. Windows is a trademark of
-Microsoft, Android of Google.
-
-The Android robot in the icon is reproduced or modified from work created and shared by Google and used according to
-terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
+GNU General Public License v3.0 ([LICENSE](LICENSE)); ad ve simge için ek koşullar: [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md).
+Kaynak kodda ve Windows'un bazı aygıt adlarında PocketNT adı durur.

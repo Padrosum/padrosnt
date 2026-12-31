@@ -3,20 +3,7 @@
 Windows programlarını sanal makine olmadan x86-64 Linux'ta (Wayland) çalıştırır; telefondaki gibi tam bir Windows masaüstü de açar.
 [PocketNT](https://github.com/everettjf/PocketNT) tabanlı, değiştirilmiş bir sürümdür; PocketNT'nin yazarlarıyla bağı yoktur.
 
-## Kolay kurulum
-
-```bash
-gh api repos/Padrosum/padrosnt/contents/kur.sh -H "Accept: application/vnd.github.raw" | bash
-```
-
-Depo gizli olduğu için GitHub CLI ile giriş yapılmış olmalı (`gh auth login`). Root gerekmez: program `~/.local/lib/padrosnt` içine,
-komut `~/.local/bin/padrosnt` olarak kurulur. Aynı komut günceller; `./kur.sh --kaldir` programı kaldırır, Windows'a dokunmaz.
-
-```bash
-padrosnt                # başlatıcı pencere; Windows yoksa önce onu kurar
-padrosnt --masaustu     # Windows masaüstü
-padrosnt --durdur       # Windows'u kapat
-```
+Kurulum ve kullanım [README.md](README.md) içindedir. Bu sayfa derleme ayrıntılarını ve Linux desteğinin kaynağını anlatır.
 
 ---
 
@@ -95,25 +82,7 @@ This builds:
 
 ---
 
-## 3. Windows'u otomatik kur ve çalıştır
-
-```bash
-./linux/padrosnt.sh
-```
-
-İlk açılışta dili ve lisans onayını sorar, Windows 11 Pro x64'ü (26H2, 26300.10251, 6-7 GB) doğrudan Microsoft'tan indirir,
-SHA-256 özetini denetler, `~/.local/share/padrosnt/rootfs` içine kurar ve uygulama menüsüne ekler. Yarım kalan indirme
-kaldığı yerden sürer. Bütün bunlar başlatıcı pencerede olur (`linux/baslatici.py`; GTK 4, libadwaita ve PyGObject ister,
-yoksa zenity ya da terminal kullanılır). Pencere kuruluysa programları gösterir: aramak için yaz, bir `.exe` dosyasını
-sürükle ya da "`.exe aç`" ile seç, "Kapat" ile Windows'u durdur. Kurulum programlarının Başlat menüsüne eklediği
-kısayollar kendiliğinden listelenir.
-
-```bash
-./linux/padrosnt.sh --masaustu           # Windows masaüstü: Başlat, görev çubuğu, simgeler
-./linux/padrosnt.sh notepad.exe          # bir Windows programı
-./linux/padrosnt.sh ~/Downloads/app.exe  # Linux'taki bir dosya
-./linux/padrosnt.sh --durdur             # Windows'u kapat
-```
+## 3. Masaüstü kabuğu ve paket
 
 Masaüstünü çizen `pntshell.exe` zig 0.17 ile derlenir; `padrosnt.sh` onu ve öteki yardımcı dosyaları `build/linux-x64/windows` altından
 kurulu Windows'a kendisi kopyalar:
@@ -172,7 +141,7 @@ Bu depo değiştirilmiş bir sürümdür ve PocketNT'nin resmî dağıtımı de�
 
 30 Aralık 2026'da eklenenler: ikisinin birleştirilmesi, glibc ile derleme düzeltmeleri, upstream'in Linux katmanının x86-64'te
 kullanılması, Windows'u indirip kuran `linux/padrosnt.sh` ve başlatıcı pencere `linux/baslatici.py`. 31 Aralık 2026'da adı PadrosNT oldu; x86-64'te Windows masaüstü, kurulum betiği, 32 bit ve
-`.msi` kurulum düzeltmeleri, Türkçe klavye, AltGr ve tuş tekrarı eklendi. Kaynak kodda ve Windows'un aygıt adlarında PocketNT adı durur.
+`.msi` kurulum düzeltmeleri, Türkçe klavye, AltGr ve tuş tekrarı, görüntü ayarları (çözünürlük, ölçek, tam ekran) ve Padros yazı tipi eklendi. Kaynak kodda ve Windows'un aygıt adlarında PocketNT adı durur.
 
 ## License
 
