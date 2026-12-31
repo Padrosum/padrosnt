@@ -8,6 +8,7 @@
 #   ./linux/padrosnt.sh --kur [--dil tr-tr] [--imaj DOSYA] [--imaji-sakla] [--lisansi-kabul-ediyorum]
 #   ./linux/padrosnt.sh --proton OYUN.exe  programı Proton ile açar (ilk seferde Proton'u indirir)
 #   ./linux/padrosnt.sh --proton-kur       yalnız Proton'u indirir    --profil   kullanıcı adı ve resmi
+#   ./linux/padrosnt.sh --guncelle         yeni sürüm varsa indirir ve kurar; kurulu Windows'a dokunmaz
 #   ./linux/padrosnt.sh --menu             uygulama menüsüne ekler        --durdur   Windows'u kapatır
 # Windows ~/.local/share/padrosnt/rootfs içinde durur (POCKETNT_ROOTFS ile değişir). Root gerekmez.
 set -euo pipefail
@@ -272,6 +273,25 @@ Bilmen gereken: Windows programları senin hesabınla çalışır ve Z: sürüc�
     echo "Windows kuruldu: $root"
 }
 
+# Yayımlanan son sürüm bu kurulumdan yeniyse adını yazar. 0: baktı, 1: bakamadı.
+yeni_surum() {
+    local url son su
+    url=$(curl -fsSL --max-time 15 -o /dev/null -w '%{url_effective}' https://github.com/Padrosum/padrosnt/releases/latest) || return 1
+    son=${url##*/tag/v}
+    [[ "$son" =~ ^[0-9]+(\.[0-9]+)+$ ]] || return 1
+    su=$(cat "$here/../SURUM")
+    [ "$son" = "$su" ] || [ "$(printf '%s\n' "$son" "$su" | sort -V | tail -1)" != "$son" ] || echo "$son"
+}
+guncelle() {
+    local son kurulu=$HOME/.local/lib/padrosnt
+    [ -f "$here/../SURUM" ] && [ -f "$here/../kur.sh" ] && [ "$(readlink -f "$here/..")" = "$(readlink -f "$kurulu")" ] ||
+        hata "Bu kopya kur.sh ile kurulmamış, kendini güncelleyemez."
+    son=$(yeni_surum) || hata "Yeni sürüme bakılamadı. İnternet bağlantını denetle."
+    [ -n "$son" ] || { echo "PadrosNT güncel: $(cat "$here/../SURUM")"; return 0; }
+    echo "PadrosNT $son kuruluyor..."
+    bash "$here/../kur.sh"
+}
+
 menu() {
     local share=${XDG_DATA_HOME:-$HOME/.local/share} f
     local apps=$share/applications icons=$share/icons/hicolor/scalable/apps
@@ -385,9 +405,11 @@ temizle() { trap - INT TERM; [ -z "$is" ] || kill "$is" 2>/dev/null || true; [ -
 trap temizle INT TERM
 
 case ${1:-} in
-    -h | --help | --yardim) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit ;;
+    -h | --help | --yardim) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit ;;
     --kur) shift; kur "$@"; exit ;;
     --menu) menu; exit ;;
+    --guncelle) guncelle; exit ;;
+    --yeni-surum) yeni_surum; exit ;;  # başlatıcı sorar
     --durdur) durdur; exit ;;
     --profil) exec python3 -I "$here/baslatici.py" --profil ;;
     --proton) shift; proton_ac "$@"; exit ;;

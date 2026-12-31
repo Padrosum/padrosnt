@@ -40,6 +40,7 @@ padrosnt --masaustu           # Windows masaüstü
 padrosnt ~/Downloads/kur.exe  # tek bir program, kendi penceresinde
 padrosnt --proton oyun.exe    # programı Proton ile aç
 padrosnt --profil             # kullanıcı adı ve resim
+padrosnt --guncelle           # yeni sürüm varsa kur
 padrosnt --goruntu            # görüntü ayarları
 padrosnt --durdur             # Windows'u kapat
 ```
@@ -59,6 +60,8 @@ padrosnt --durdur             # Windows'u kapat
 - **Padros görünümü:** Başlat menüsü ve görev çubuğu [padros-font](https://github.com/Padrosum/padros-font) ile ve PadrosNT'nin
   renkleriyle gelir. Yazı tipi bütün Windows programlarında da seçilebilir. Seçtiğin bir duvar kâğıdı varsa o kalır; PadrosNT'ninki
   `C:\Windows\Web\Wallpaper\PadrosNT\padros.jpg` dosyasıdır.
+- **Güncelleme:** başlatıcı açılırken günde en çok bir kez GitHub'a yeni sürüm olup olmadığını sorar, varsa üstte "Güncelle" düğmesi çıkar.
+  Yalnız sürüm sorulur, bilgisayarın hakkında bilgi eklenmez. Kendiliğinden bakmasın dersen: `touch ~/.config/padrosnt/guncelleme-yok`
 - Masaüstü ile tek tek pencereler aynı anda çalışmaz; birinden ötekine geçmeden önce Windows'u kapat.
 
 > **Güvenlik:** Windows programları senin hesabınla çalışır ve `Z:` üzerinden bütün dosyalarına erişebilir. Bu bir yalıtım değildir,
@@ -90,7 +93,8 @@ PNT_X64=1 ./scripts/build_driver.sh                          # Windows sürücü
 w=build/linux-x64/windows; mkdir -p $w/System32 $w/SysWOW64
 cp build/guest/pntshell.exe $w/System32/
 for d in d3d gl audio ui sxs; do cp build/guest/pnt$d.dll $w/System32/; cp build/guest/pnt${d}32.dll $w/SysWOW64/pnt$d.dll; done
-./scripts/paketle.sh 0.3.0                                   # kurulum paketi
+./scripts/paketle.sh 0.3.1                                   # kurulum paketi
+./scripts/test_linux.sh                                      # paketi sanal ekranda, Windows'un geçici kopyasında sınar
 ./kur.sh --paket build/paket/padrosnt-linux-x64.tar.gz       # paketi kur
 ```
 

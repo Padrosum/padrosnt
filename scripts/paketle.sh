@@ -12,7 +12,7 @@ cp -r $b/{pocketnt,pntsetup,pntwayland,pntsound,pntgpu,windows} "$t/$b/"
 cp linux/{padrosnt.sh,padrosnt.svg,baslatici.py,pnttray.py,windows-images-x64.txt} "$t/linux/"
 cp -r linux/{fonts,avatars} "$t/linux/"
 mkdir "$t/linux/wallpaper"; cp linux/wallpaper/padros.jpg "$t/linux/wallpaper/"
-cp LICENSE ADDITIONAL-TERMS.md README.md README_LINUX.md "$t/"
+cp kur.sh LICENSE ADDITIONAL-TERMS.md README.md README_LINUX.md "$t/"
 echo "$surum" >"$t/SURUM"
 cd build/paket
 tar -C "$t" --owner=0 --group=0 -czf padrosnt-linux-x64.tar.gz .

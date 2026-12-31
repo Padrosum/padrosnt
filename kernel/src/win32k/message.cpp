@@ -682,6 +682,9 @@ bool resolve_mouse(Call& c, Queue& q, Msg& m) {
         const Rect& cr = w->client();
         bool in_client = m.x >= cr.left && m.x < cr.right && m.y >= cr.top && m.y < cr.bottom;
         bool ours = false;
+        // The theme's own answer has corners as narrow as the frame; hit_test's reach further along the edges.
+        if (hit >= 10 && hit <= 17 && !in_client && (w->style() & WS_THICKFRAME))
+            if (const u64 wide = hit_test(w, m.x, m.y); wide == 13 || wide == 14 || wide == 16 || wide == 17) hit = wide;
         if (hit == 2 && (w->glass || !in_client))
             for (u32 b : {20u, 9u, 8u}) {
                 Rect r = button_rect(w, b);

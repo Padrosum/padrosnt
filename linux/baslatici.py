@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +26,8 @@ CACHE = Path(os.environ.get("POCKETNT_CACHE") or Path(os.environ.get("XDG_CACHE_
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "padrosnt/baslatici.json"
 NAME = CONFIG.with_name("ad.txt")  # kullanıcının adı ve resmi; padrosnt.sh ikisini de Windows'un içine kopyalar
 PICTURE = CONFIG.with_name("profil.png")
+VERSION = HERE.parent / "SURUM"  # yalnız kur.sh ile kurulan kopyada vardır
+NO_UPDATES = CONFIG.with_name("guncelleme-yok")  # bu dosya varsa kendiliğinden bakılmaz
 PROTON = SHARE / "padrosnt/proton"
 PREFIX = PROTON / "pfx/drive_c"
 DISPLAY = CONFIG.with_name("goruntu")  # genişlik yükseklik (0 0: pencereninki), yüzde ölçek, tam ekran; pntwayland izler
@@ -299,10 +302,12 @@ class Window(Adw.ApplicationWindow):
         self.jobs = []        # (süreç, çıktı dosyası, ad)
         self.setup = None     # süren kurulum
         self.proton_job = None
+        self.update = ""      # kurulabilecek yeni sürüm
+        self.updating = False
         self.icons = {}
         self.view = None
 
-        for name, call in (("ac", self.choose), ("masaustu", lambda: self.start(["--masaustu"], "Windows masaüstü")), ("ayarlar", self.settings), ("profil", self.profile), ("proton", self.setup_proton), ("dosyalar", lambda: self.open_dir(ROOT)),
+        for name, call in (("ac", self.choose), ("masaustu", lambda: self.start(["--masaustu"], "Windows masaüstü")), ("ayarlar", self.settings), ("profil", self.profile), ("proton", self.setup_proton), ("guncelle", lambda: self.look_for_update(True)), ("dosyalar", lambda: self.open_dir(ROOT)),
                            ("gunluk", lambda: self.open_dir(CACHE)), ("yenile", self.fill)):
             action = Gio.SimpleAction(name=name)
             action.connect("activate", lambda *_a, c=call: c())
@@ -318,6 +323,8 @@ class Window(Adw.ApplicationWindow):
         GLib.timeout_add(700, self.tick)
         if is_installed() and not load_name():
             GLib.idle_add(self.profile)
+        if VERSION.is_file() and not NO_UPDATES.exists() and time.time() - self.config.get("guncelleme", 0) > 86400:
+            self.look_for_update(False)
 
     def show_page(self):
         self.toasts.set_child(self.programs_page() if is_installed() else self.setup_page())
@@ -344,12 +351,18 @@ class Window(Adw.ApplicationWindow):
         menu.append("Kullanıcı adı ve resim", "win.profil")
         if not proton_ready():
             menu.append("Proton'u kur", "win.proton")
+        if VERSION.is_file():
+            menu.append("Güncellemeleri denetle", "win.guncelle")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü", primary=True))
         self.view.add_top_bar(header)
 
         self.banner = Adw.Banner(title="Windows çalışıyor", button_label="Kapat")
         self.banner.connect("button-clicked", lambda *_: self.ask_stop())
         self.view.add_top_bar(self.banner)
+        self.news = Adw.Banner(button_label="Güncelle")
+        self.news.connect("button-clicked", lambda *_: self.install_update())
+        self.view.add_top_bar(self.news)
+        self.show_update()
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=24, margin_start=18, margin_end=18)
         self.search = Gtk.SearchEntry(placeholder_text="Program ara")
@@ -546,6 +559,60 @@ class Window(Adw.ApplicationWindow):
                     then()
             return GLib.SOURCE_REMOVE
         GLib.timeout_add(400, wait)
+
+    # Güncelleme
+
+    def in_background(self, args, then):
+        """padrosnt.sh'ı arka planda çalıştırır; bitince then(çıkış kodu, çıktı) bu pencerede çağrılır."""
+        def work():
+            r = subprocess.run([SCRIPT, *args], env=dict(os.environ, POCKETNT_GUI="0"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            GLib.idle_add(lambda: then(r.returncode, r.stdout) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def look_for_update(self, asked):
+        def done(code, output):
+            if code == 0:
+                self.update = output.decode().strip()
+                self.config["guncelleme"] = int(time.time()) if not self.update else 0  # bulunduysa sonraki açılışta da gösterilir
+                save_config(self.config)
+                self.show_update()
+            if asked and not self.update:
+                self.toasts.add_toast(Adw.Toast(title="PadrosNT güncel" if code == 0 else "Yeni sürüme bakılamadı, internet bağlantını denetle"))
+        self.in_background(["--yeni-surum"], done)
+
+    def show_update(self):
+        if self.view:
+            self.news.set_title(f"PadrosNT {self.update} kuruluyor" if self.updating else f"PadrosNT {self.update} çıktı")
+            self.news.set_button_label(None if self.updating else "Güncelle")
+            self.news.set_revealed(bool(self.update))
+
+    def install_update(self):
+        def done(code, output):
+            self.updating = False
+            if code:
+                self.show_update()
+                lines = output.decode("utf-8", "replace").strip().splitlines()
+                self.message("Güncellenemedi", (lines[-1] if lines else "Bilinmeyen hata") + "\n\nKurulu sürüm yerinde duruyor.")
+                return
+            version, self.update = self.update, ""
+            self.show_update()
+            dialog = Adw.AlertDialog(heading=f"PadrosNT {version} kuruldu",
+                                     body="Yeni sürüm bu pencere yeniden açılınca gelir. Açık Windows programların çalışmayı sürdürür; onlar Windows'u kapatıp açınca yenilenir.")
+            dialog.add_response("sonra", "Sonra")
+            dialog.add_response("simdi", "Yeniden aç")
+            dialog.set_response_appearance("simdi", Adw.ResponseAppearance.SUGGESTED)
+
+            def answered(_d, answer):
+                if answer == "simdi":  # önce bu uygulama kapanır, yoksa yenisi buna devredilir
+                    end, self.alive = os.pipe()  # yazma ucu bu süreç bitince kapanır, okuyan o zaman sürer
+                    subprocess.Popen(["sh", "-c", 'read -r _; exec "$1" </dev/null', "sh", str(SCRIPT)], stdin=end, start_new_session=True)
+                    os.close(end)
+                    self.get_application().quit()
+            dialog.connect("response", answered)
+            dialog.present(self)
+        self.updating = True
+        self.show_update()
+        self.in_background(["--guncelle"], done)
 
     def profile(self):
         ProfileWindow(self.get_application(), self).present()
