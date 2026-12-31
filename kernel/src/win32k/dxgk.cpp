@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "../hostvk.hpp"
 #include "../nt/devices.hpp"
 #include "../boot.hpp"
 #include "../fs.hpp"
@@ -1210,6 +1211,7 @@ NTSYS(NtGdiDdDDIEscape) {
     if (code == 4) return st::SUCCESS;
     if (*gp<u32>(p) == kGpu && have_gpu() && code == ::gpu::Escape::kMagic && size >= sizeof(::gpu::Escape))
         return gpu_escape(*gp<::gpu::Escape>(data));
+    if (code == ::hostvk::Escape::kMagic && size >= sizeof(::hostvk::Escape)) return hostvk_escape(*gp<::hostvk::Escape>(data));
     if (*gp<u32>(p) == kGpu && vulkan_available() && code == ::pntvk::Escape::kMagic && size >= sizeof(::pntvk::Escape))
         return vulkan_escape(*gp<::pntvk::Escape>(data));
     PN_INFO("[dxgk] escape type %u code %x, %u bytes, is not known", gp<u32>(p)[2], code, size);

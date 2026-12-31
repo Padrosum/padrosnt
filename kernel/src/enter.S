@@ -38,6 +38,100 @@ pn_enter:
     jmp     *16*8(%r11)
     .size pn_enter, .-pn_enter
 
+#ifndef __ANDROID__
+// A Windows program calls a function of the computer's Vulkan driver (hostvk.cpp). r11: which. Everything that Windows' functions
+// keep and Linux' do not is saved: rdi, rsi and xmm6 to xmm15.
+    .global pn_vk_gate
+    .type pn_vk_gate, %function
+    .p2align 4
+pn_vk_gate:
+    push    %rbp
+    mov     %rsp, %rbp
+    push    %rdi
+    push    %rsi
+    push    %rbx
+    push    %r12
+    push    %r13
+    push    %r14
+    push    %r15
+    sub     $0xD0, %rsp
+    and     $-16, %rsp
+    movaps  %xmm6, 0x20(%rsp)
+    movaps  %xmm7, 0x30(%rsp)
+    movaps  %xmm8, 0x40(%rsp)
+    movaps  %xmm9, 0x50(%rsp)
+    movaps  %xmm10, 0x60(%rsp)
+    movaps  %xmm11, 0x70(%rsp)
+    movaps  %xmm12, 0x80(%rsp)
+    movaps  %xmm13, 0x90(%rsp)
+    movaps  %xmm14, 0xA0(%rsp)
+    movaps  %xmm15, 0xB0(%rsp)
+    movsd   %xmm0, 0x00(%rsp)
+    movsd   %xmm1, 0x08(%rsp)
+    movsd   %xmm2, 0x10(%rsp)
+    movsd   %xmm3, 0x18(%rsp)
+    mov     %rcx, 0x10(%rbp)
+    mov     %rdx, 0x18(%rbp)
+    mov     %r8, 0x20(%rbp)
+    mov     %r9, 0x28(%rbp)
+    mov     %rsp, %rbx
+    mov     %r11, %rdi
+    lea     0x10(%rbp), %rsi
+    mov     %rsp, %rdx
+    mov     %rbp, %rcx
+    call    pn_vk_enter
+    mov     %rax, %rsp
+    pop     %rdi
+    pop     %rsi
+    pop     %rdx
+    pop     %rcx
+    pop     %r8
+    pop     %r9
+    movsd   0x00(%rsp), %xmm0
+    movsd   0x08(%rsp), %xmm1
+    movsd   0x10(%rsp), %xmm2
+    movsd   0x18(%rsp), %xmm3
+    mov     0x20(%rsp), %rax
+    add     $0x30, %rsp
+    call    *%rax
+    mov     %rax, %r12
+    call    pn_vk_leave
+    mov     %rbx, %rsp
+    movzbl  %al, %ecx
+    mov     %r12, %rax
+    movaps  0x20(%rsp), %xmm6
+    movaps  0x30(%rsp), %xmm7
+    movaps  0x40(%rsp), %xmm8
+    movaps  0x50(%rsp), %xmm9
+    movaps  0x60(%rsp), %xmm10
+    movaps  0x70(%rsp), %xmm11
+    movaps  0x80(%rsp), %xmm12
+    movaps  0x90(%rsp), %xmm13
+    movaps  0xA0(%rsp), %xmm14
+    movaps  0xB0(%rsp), %xmm15
+    lea     -0x38(%rbp), %rsp
+    pop     %r15
+    pop     %r14
+    pop     %r13
+    pop     %r12
+    pop     %rbx
+    pop     %rsi
+    pop     %rdi
+    pop     %rbp
+    test    %ecx, %ecx
+    jnz     1f
+    ret
+1:  mov     pn_vk_back(%rip), %rcx
+    jmp     *%rcx
+    .size pn_vk_gate, .-pn_vk_gate
+
+    .bss
+    .global pn_vk_back
+    .p2align 3
+pn_vk_back:
+    .quad   0
+#endif
+
     .section .note.GNU-stack,"",@progbits
 #else
 // void pn_enter(const uint64_t regs[33]);  x0..x30, sp, pc

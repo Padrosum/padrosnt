@@ -152,6 +152,12 @@ void context_to_uc(const Context& c, ucontext_t* uc);
 
 // Installs signal handlers and the seccomp filter. Call before mapping any Windows code.
 void trap_init();
+#if defined(__x86_64__)
+// Around host code that a Windows thread runs without a system call (hostvk.cpp).
+void host_call_begin();
+void host_call_end();
+void host_text_changed();  // libraries were loaded
+#endif
 void trap_report_init();  // SIGUSR2 makes a thread log where it is
 // Per-thread setup: alternate signal stack and host x18 area.
 void trap_thread_init(Thread* th);

@@ -20,12 +20,26 @@ zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -fm
     -o build/guest/pntaudio$to.dll driver/audio/*.cpp driver/audio/pntaudio.def -lole32 -luser32
 rm -f build/guest/pntaudio$to.lib build/guest/pntaudio$to.pdb
 echo "[driver] build/guest/pntaudio$to.dll"
+if [ -n "${PNT_X64:-}" ]; then
+# pntvk.dll on a computer: the Vulkan driver for 64-bit programs, with the computer's own behind it (driver/radeon). The headers are
+# those of Linux, by themselves: the others there are not for Windows.
+if [ $cpu = x86_64 ]; then
+inc=$(mktemp -d); for d in vulkan vk_video; do ln -s "${VULKAN_HEADERS:-/usr/include}/$d" "$inc/$d"; done
+zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -shared \
+    -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type-mismatch -I"$inc" \
+    -o build/guest/pntvk$to.dll driver/radeon/icd.cpp driver/radeon/swapchain.cpp driver/radeon/pntvk.def -lgdi32 -luser32
+zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -w -I"$inc" -o build/guest/vk_window.exe tests/guest/src/vk_window.cpp -lgdi32 -luser32
+rm -rf "$inc" build/guest/pntvk$to.lib build/guest/pntvk$to.pdb build/guest/vk_window.pdb
+echo "[driver] build/guest/pntvk$to.dll, vk_window.exe"
+fi
+else
 # pntvk.dll, the Vulkan ICD forwarding Phase 1 discovery to Android's pntvk daemon.
 zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -shared \
     -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type \
     -o build/guest/pntvk$to.dll driver/vulkan/icd_dll.cpp driver/vulkan/icd_client.cpp driver/vulkan/pntvk.def -lgdi32 -lkernel32
 rm -f build/guest/pntvk$to.lib build/guest/pntvk$to.pdb
 echo "[driver] build/guest/pntvk$to.dll"
+fi
 # pntgl.dll, the driver that Windows' opengl32.dll loads for OpenGL after 1.1.
 zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fms-extensions -shared \
     -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type \

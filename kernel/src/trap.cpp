@@ -49,9 +49,18 @@ Process& process() { return *g_process; }
 std::shared_ptr<Process> process_ref() { return g_process; }
 
 static std::vector<std::pair<u64, u64>> g_host_text;  // executable host ranges
+#if defined(__x86_64__)
+// The same, with those of libraries loaded since. Signal handlers read it: a new list takes the place of the old one, which stays.
+static std::atomic<const std::vector<std::pair<u64, u64>>*> g_host_text_now{&g_host_text};
+#endif
 
 static bool host_pc(u64 pc) {
-    for (auto& [a, b] : g_host_text)
+#if defined(__x86_64__)
+    const auto& ranges = *g_host_text_now.load(std::memory_order_acquire);
+#else
+    const auto& ranges = g_host_text;
+#endif
+    for (auto& [a, b] : ranges)
         if (pc >= a && pc < b) return true;
     return false;
 }
@@ -93,6 +102,27 @@ struct SelGuard {
 };
 
 #define ENTER_HOST() SelGuard sel_guard_
+
+void host_call_begin() { t_syscall_selector = SYSCALL_DISPATCH_FILTER_ALLOW; }
+void host_call_end() { t_syscall_selector = SYSCALL_DISPATCH_FILTER_BLOCK; }
+
+void host_text_changed() {
+    auto now = std::make_unique<std::vector<std::pair<u64, u64>>>(*g_host_text_now.load());
+    FILE* f = std::fopen("/proc/self/maps", "re");
+    if (!f) return;
+    char line[512];
+    while (std::fgets(line, sizeof(line), f)) {
+        unsigned long long a, b;
+        char perms[8] = {};
+        // Only files of Linux' own places for libraries: Windows' DLLs are files with code too.
+        if (std::sscanf(line, "%llx-%llx %7s", &a, &b, perms) != 3 || perms[2] != 'x' || !std::strstr(line, ".so")) continue;
+        MemInfo m;
+        if (AddressSpace::get().query(a, m) && m.State != MEM_FREE) continue;
+        now->emplace_back(a, b);
+    }
+    std::fclose(f);
+    g_host_text_now.store(now.release(), std::memory_order_release);
+}
 
 void context_from_uc(const ucontext_t* ucc, Context& c) {
     auto* uc = const_cast<ucontext_t*>(ucc);
@@ -302,6 +332,19 @@ void dump_state(ucontext_t* uc, u64 addr) {
         fp = *gp<u64>(fp);
     }
     logf("  backtrace: rip=%llx rsp=%llx%s", (unsigned long long)g[REG_RIP], (unsigned long long)g[REG_RSP], bt.c_str());
+    // Windows' code seldom has frames: what may be return addresses.
+    std::string calls;
+    const u64 sp = static_cast<u64>(g[REG_RSP]);
+    for (u32 i = 0, n = 0; i < 0x200 && n < 24; ++i) {
+        if (!AddressSpace::get().readable(sp + i * 8, 8)) break;
+        const u64 v = gp<u64>(sp)[i];
+        MemInfo at;
+        if (v < 0x10000 || !AddressSpace::get().query(v, at) || !(at.Protect & 0xF0)) continue;
+        char one[40];
+        std::snprintf(one, sizeof one, " %llx+%llx", (unsigned long long)at.AllocationBase, (unsigned long long)(v - at.AllocationBase));
+        calls += one, ++n;
+    }
+    logf("  calls%s", calls.c_str());
     logf("  rax=%016llx rcx=%016llx rdx=%016llx rbx=%016llx",
          (unsigned long long)g[REG_RAX], (unsigned long long)g[REG_RCX],
          (unsigned long long)g[REG_RDX], (unsigned long long)g[REG_RBX]);
@@ -1436,7 +1479,10 @@ NTSTATUS thread_context(Thread& th, Context& out) {
     if (th.exited) return st::THREAD_IS_TERMINATING;
     bool running = th.suspend_count == 0;
     if (running) ++th.suspend_count, update_control(th);
-    bool ok = stop_thread(th, lk, 1000) && current_context(th, out);
+    bool ok = false;
+    // It may leave a call between the one and the other, and stops then on its way back to its program.
+    for (int i = 0; i < 50 && !ok && stop_thread(th, lk, 1000); ++i)
+        if (!(ok = current_context(th, out))) wait_cv().wait_for(lk, std::chrono::milliseconds(1));
     if (running && --th.suspend_count == 0) {
         update_control(th);
         if (u32* bell = doorbell(th); bell && !th.halted) __atomic_store_n(bell, 0, __ATOMIC_SEQ_CST);  // it did not get there

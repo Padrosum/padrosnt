@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sanal ekranın içinde çalışır (scripts/test_linux.sh açar): PadrosNT'yi başlatır, kullanır, sonucu ölçer.
-  masaustu.py boyut | programlar | pencere"""
+  masaustu.py boyut | programlar | pencere | vulkan"""
 import os
 import socket
 import subprocess
@@ -183,8 +183,20 @@ def pencere():
     check("kenarından genişler", now[0] > w + 40 and now[1] == h, True)
 
 
+def vulkan():
+    """Üçgeni ekran kartı çizer, vk_window.exe pencereden geri okur (tests/guest/src/vk_window.cpp)."""
+    s = desktop()
+    out = Path(os.environ["POCKETNT_ROOTFS"]) / "t/vk.txt"
+    s.send("r\tC:\\Windows\\System32\\cmd.exe\t/c\tC:\\t\\vk_window.exe>C:\\t\\vk.txt")
+    wait(lambda: out.exists() and "the end: ok" in out.read_text(), 40)
+    text = out.read_text() if out.exists() else ""
+    print(text, flush=True)
+    check("Vulkan programı sonuna kadar çalışır", "the end: ok" in text, True)
+    check("Vulkan sonuçları doğru", [l for l in text.splitlines() if "WRONG" in l], [])
+
+
 try:
-    {"boyut": boyut, "programlar": programlar, "pencere": pencere}[sys.argv[1]]()
+    {"boyut": boyut, "programlar": programlar, "pencere": pencere, "vulkan": vulkan}[sys.argv[1]]()
 finally:
     subprocess.run([SCRIPT, "--durdur"], stdout=subprocess.DEVNULL)
 print("BİTTİ", int(failed), flush=True)

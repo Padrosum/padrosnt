@@ -1,3 +1,4 @@
+#include "hostvk.hpp"
 #include "vm.hpp"
 
 #include <sys/mman.h>
@@ -694,9 +695,11 @@ bool AddressSpace::accessible(u64 addr, u64 len, bool write) {
     {
         std::lock_guard lk(mu_);
         auto it = regions_.upper_bound(addr);
-        if (it == regions_.begin()) return false;
+        if (it == regions_.begin()) return hostvk_memory(addr, len);
         --it;
         for (u64 cur = addr; cur < end && !guard;) {
+            // What the computer's Vulkan driver has mapped for the program is not in our list.
+            if (cur == addr && it != regions_.end() && it->second.end <= cur) return hostvk_memory(addr, len);
             if (it == regions_.end() || it->first > cur || it->second.end <= cur) return false;
             if (it->second.state != MEM_COMMIT) return false;
             if (it->second.prot & PAGE_GUARD) guard = cur;

@@ -1,4 +1,6 @@
+#include <climits>
 #include <unordered_set>
+#include "hostvk.hpp"
 #include "nt/devices.hpp"
 #include "nt/nsi.hpp"
 #include "fs.hpp"
@@ -1779,15 +1781,31 @@ static void load_display_keys() {
     g_replaying = prev;
 }
 
+// Where vulkan-1.dll looks for drivers. pntvk.dll is one on x86-64 Linux, with the computer's own (hostvk.cpp); on phones it cannot
+// show a picture in a window yet, and a program that finds it would not go on to what works.
+static void load_vulkan_key() {
+    static bool done = false;
+    if (done || !g_root) return;
+    done = true;
+    const std::u16string json = u"C:\\Windows\\System32\\pntvk.json";
+    ResolvedPath rp;
+    if (!hostvk_available() || !nt_success(resolve_nt_path(u"\\??\\" + json, rp)) || !rp.exists) return;
+    const bool prev = g_replaying;
+    g_replaying = true;
+    if (RegNode* machine = reg_child(*g_root, u"MACHINE"))
+        if (RegNode* software = reg_child(*machine, u"SOFTWARE"))
+            set_dword(ensure(ensure(ensure(*software, u"Khronos", true), u"Vulkan", true), u"Drivers", true), json, 0);
+    g_replaying = prev;
+}
+
 static void load_lazy_keys(const std::u16string& path) {
+    if (upcase(path).find(u"\\SOFTWARE\\KHRONOS") != std::u16string::npos) load_vulkan_key();
     if (!g_classes_fixed || !g_display_keys_loaded) {
         const std::u16string up = upcase(path);
         if (!g_classes_fixed && (up.find(u"\\CLASSES") != std::u16string::npos ||
                                  up.find(u"\\REGISTEREDAPPLICATIONS") != std::u16string::npos ||
                                  up.find(u"\\APP PATHS") != std::u16string::npos))
             fix_software_classes();
-        // The Vulkan driver (pntvk.dll) is not registered for programs yet: it cannot show a picture in a window, and a program that finds
-        // it would not go on to what works.
         if (!g_display_keys_loaded && !g_replaying &&
             (up.find(u"\\DEVICEMAP") != std::u16string::npos ||
              up.find(u"\\CONTROL\\VIDEO") != std::u16string::npos))

@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 paket=$(readlink -f "${1:-build/paket/padrosnt-linux-x64.tar.gz}")
-testler=${TESTLER-guncelleme boyut programlar pencere}
+testler=${TESTLER-guncelleme boyut programlar pencere vulkan}
 hata() { echo "test_linux.sh: $*" >&2; exit 2; }
 for t in kwin_wayland dbus-run-session gcc wayland-scanner python3; do command -v $t >/dev/null || hata "$t gerekiyor."; done
 [ -f "$paket" ] || hata "Paket yok: $paket (scripts/paketle.sh SÜRÜM)"
@@ -25,14 +25,19 @@ wayland-scanner client-header tests/linux/fake-input.xml "$t/fake-input.h"
 wayland-scanner private-code tests/linux/fake-input.xml "$t/fake-input.c"
 gcc -I"$t" tests/linux/fare.c "$t/fake-input.c" -o "$t/fare" -lwayland-client || hata "fare.c derlenemedi (wayland başlıkları gerekiyor)."
 
+# Pencere, masaustu.py'nin istediği boyutla açılır: ikisi ayrı olunca son bağlanan kazanır ve ölçüler kayar.
 calistir() {  # AD: çıktısı $t/AD.log
     local ad=$1 d=$t/$1 e
     [ "$ad" != guncelleme ] || { bash tests/linux/guncelleme.sh "$paket" && echo "BİTTİ 0"; return; }
     mkdir -p "$d/run" "$d/ayar/padrosnt"; chmod 700 "$d/run"; cp "$t/fare" "$d/"
     echo Deneme >"$d/ayar/padrosnt/ad.txt"  # ilk açılış penceresi testi bekletmesin
     for e in "" .images .pipelines .serial .usn-C; do [ ! -e "$root$e" ] || cp -a --reflink=auto "$root$e" "$kopya-$ad$e" || return; done
+    if [ "$ad" = vulkan ]; then  # scripts/build_driver.sh derler; AMD ekran kartı ister
+        [ -f build/guest/vk_window.exe ] || { echo "KALDI vulkan: build/guest/vk_window.exe yok"; return; }
+        mkdir -p "$kopya-$ad/t"; cp build/guest/vk_window.exe "$kopya-$ad/t/"
+    fi
     env -u WAYLAND_DISPLAY -u DISPLAY DENEME="$d" PADROSNT="$t/p/linux/padrosnt.sh" POCKETNT_ROOTFS="$kopya-$ad" POCKETNT_CACHE="$d/onbellek" POCKETNT_GUI=0 \
-        XDG_RUNTIME_DIR="$d/run" XDG_CONFIG_HOME="$d/ayar" KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 \
+        POCKETNT_WIDTH=1600 POCKETNT_HEIGHT=1000 XDG_RUNTIME_DIR="$d/run" XDG_CONFIG_HOME="$d/ayar" KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 \
         timeout -k 5 150 dbus-run-session -- kwin_wayland --virtual --width 1600 --height 1000 --no-lockscreen --socket "pnt-$ad" \
         --exit-with-session "python3 $PWD/tests/linux/masaustu.py $ad" 2>&1
     XDG_RUNTIME_DIR="$d/run" POCKETNT_GUI=0 "$t/p/linux/padrosnt.sh" --durdur >/dev/null

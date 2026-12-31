@@ -56,7 +56,8 @@ padrosnt --durdur             # Windows'u kapat
 - **Görüntü ayarları:** masaüstüne sağ tıkla ve "Görüntü ayarları"nı seç. Çözünürlük, ölçek ve tam ekran Windows açıkken değişir.
   Tam ekrana klavyeden Ctrl+Alt+Enter ile girilir ve çıkılır.
 - **Ekran kartı:** Direct3D 10 ve 11 ile OpenGL, Linux'taki Vulkan sürücüsü üzerinden ekran kartında çizilir. Vulkan yoksa ya da
-  `POCKETNT_GPU=0` ile açılırsa işlemci çizer.
+  `POCKETNT_GPU=0` ile açılırsa işlemci çizer. 64 bit Vulkan programları için ayrı bir sürücü vardır: Linux'un kendi sürücüsünü
+  (AMD'de RADV) programın sürecinde doğrudan çağırır. Yalnız AMD Radeon ile denendi.
 - **Padros görünümü:** Başlat menüsü ve görev çubuğu [padros-font](https://github.com/Padrosum/padros-font) ile ve PadrosNT'nin
   renkleriyle gelir. Yazı tipi bütün Windows programlarında da seçilebilir. Seçtiğin bir duvar kâğıdı varsa o kalır; PadrosNT'ninki
   `C:\Windows\Web\Wallpaper\PadrosNT\padros.jpg` dosyasıdır.
@@ -79,7 +80,7 @@ padrosnt --durdur             # Windows'u kapat
 
 Ses denendi.
 
-**Eksikler:** Firefox sayfaları hâlâ işlemciyle çizer. Direct3D 12 işlemcide çizilir, Windows için yazılmış Vulkan programları çalışmaz; bunlar için Proton'u kullan (Proton'da yalnız Direct3D 11 denendi). Microsoft Store uygulamaları ve 32 bit
+**Eksikler:** Firefox sayfaları hâlâ işlemciyle çizer. Direct3D 9 ve 12 işlemcide çizilir, 32 bit Vulkan programları çalışmaz; bunlar için Proton'u kullan (Proton'da yalnız Direct3D 11 denendi). Microsoft Store uygulamaları ve 32 bit
 Not Defteri açılmıyor. Oyunlar denenmedi.
 
 ## Derleme
@@ -93,7 +94,8 @@ PNT_X64=1 ./scripts/build_driver.sh                          # Windows sürücü
 w=build/linux-x64/windows; mkdir -p $w/System32 $w/SysWOW64
 cp build/guest/pntshell.exe $w/System32/
 for d in d3d gl audio ui sxs; do cp build/guest/pnt$d.dll $w/System32/; cp build/guest/pnt${d}32.dll $w/SysWOW64/pnt$d.dll; done
-./scripts/paketle.sh 0.3.1                                   # kurulum paketi
+cp build/guest/pntvk.dll driver/radeon/pntvk.json $w/System32/  # Vulkan sürücüsü, yalnız 64 bit
+./scripts/paketle.sh 0.5.0                                   # kurulum paketi
 ./scripts/test_linux.sh                                      # paketi sanal ekranda, Windows'un geçici kopyasında sınar
 ./kur.sh --paket build/paket/padrosnt-linux-x64.tar.gz       # paketi kur
 ```

@@ -143,7 +143,7 @@ Bu depo değiştirilmiş bir sürümdür ve PocketNT'nin resmî dağıtımı de�
 
 30 Aralık 2026'da eklenenler: ikisinin birleştirilmesi, glibc ile derleme düzeltmeleri, upstream'in Linux katmanının x86-64'te
 kullanılması, Windows'u indirip kuran `linux/padrosnt.sh` ve başlatıcı pencere `linux/baslatici.py`. 31 Aralık 2026'da adı PadrosNT oldu; x86-64'te Windows masaüstü, kurulum betiği, 32 bit ve
-`.msi` kurulum düzeltmeleri, Türkçe klavye, AltGr ve tuş tekrarı, görüntü ayarları (çözünürlük, ölçek, tam ekran) ve Padros yazı tipi eklendi. Ardından ekran kartı desteği ve Padros görünümü (0.2.0), Proton ile çalıştırma ve kullanıcı adı ile resim seçme (0.3.0), uygulama içinden güncelleme ve otomatik testler (0.3.1) geldi. Kaynak kodda ve Windows'un aygıt adlarında PocketNT adı durur.
+`.msi` kurulum düzeltmeleri, Türkçe klavye, AltGr ve tuş tekrarı, görüntü ayarları (çözünürlük, ölçek, tam ekran) ve Padros yazı tipi eklendi. Ardından ekran kartı desteği ve Padros görünümü (0.2.0), Proton ile çalıştırma ve kullanıcı adı ile resim seçme (0.3.0), uygulama içinden güncelleme ve otomatik testler (0.3.1), 64 bit programlar için Vulkan sürücüsü (0.5.0) geldi. Kaynak kodda ve Windows'un aygıt adlarında PocketNT adı durur.
 
 ## License
 
