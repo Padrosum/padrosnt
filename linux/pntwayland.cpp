@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <time.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -32,6 +33,7 @@
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
+#include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "xdg-toplevel-icon-v1-client-protocol.h"
 
@@ -55,6 +57,13 @@ struct ViewWin {
     bool is_popup = false;
     int rel_x = 0, rel_y = 0;
 
+    // The desktop's picture is on a surface of its own, scaled into the window, which is black around it.
+    wl_surface* picture = nullptr;
+    wl_subsurface* sub = nullptr;
+    wp_viewport* picture_view = nullptr;
+    wp_viewport* back_view = nullptr;
+    int off_x = 0, off_y = 0, shown_w = 0, shown_h = 0;
+
     wl_shm_pool* pool = nullptr;
     wl_buffer* buffer = nullptr;
     int frame_fd = -1;
@@ -77,6 +86,9 @@ struct App {
     wl_registry* registry = nullptr;
     wl_compositor* compositor = nullptr;
     wl_shm* shm = nullptr;
+    wl_subcompositor* subcompositor = nullptr;
+    wp_viewporter* viewporter = nullptr;
+    wl_buffer* black = nullptr;
     xdg_wm_base* wm_base = nullptr;
     wl_seat* seat = nullptr;
     wl_pointer* pointer = nullptr;
@@ -110,6 +122,13 @@ struct App {
     bool altgr = false;
     bool restart = false;  // Start's "Restart": the exit code tells padrosnt.sh
     int init_w = 1280, init_h = 800;
+
+    // The desktop's settings, in a file that the settings window writes: width, height (0 0: the window's), scale in percent, full screen.
+    std::string display_file;
+    timespec display_time{};
+    int64_t display_looked = 0;
+    int desk_w = 0, desk_h = 0, desk_scale = 100;
+    bool desk_full = false;
 
     // Desktop/control socket (in seamless mode: sends "z 0 0" and receives window list & clipboard)
     int ctrl_sock = -1;
@@ -187,6 +206,81 @@ ViewWin* find_win_by_hwnd(App* a, uint64_t hwnd) {
     for (auto& w : a->wins)
         if (!w->closing && w->hwnd == hwnd) return w.get();
     return nullptr;
+}
+
+// ---- the desktop's size, and its picture in the window ------------------------------------
+
+wl_surface* picture_of(ViewWin* w) { return w->picture ? w->picture : w->surface; }
+
+// Fits the picture into the window without changing its proportions.
+void lay_out(ViewWin* w) {
+    if (!w->picture || !w->buffer || !w->configured) return;
+    const double by = std::min(double(w->width) / w->buf_w, double(w->height) / w->buf_h);
+    w->shown_w = std::max(1, static_cast<int>(w->buf_w * by + 0.5));
+    w->shown_h = std::max(1, static_cast<int>(w->buf_h * by + 0.5));
+    w->off_x = (w->width - w->shown_w) / 2;
+    w->off_y = (w->height - w->shown_h) / 2;
+    wp_viewport_set_destination(w->picture_view, w->shown_w, w->shown_h);
+    wl_subsurface_set_position(w->sub, w->off_x, w->off_y);
+    wl_surface_attach(w->picture, w->buffer, 0, 0);
+    wl_surface_damage_buffer(w->picture, 0, 0, w->buf_w, w->buf_h);
+    wl_surface_commit(w->picture);
+    wp_viewport_set_destination(w->back_view, w->width, w->height);
+    wl_surface_attach(w->surface, w->app->black, 0, 0);
+    wl_surface_damage_buffer(w->surface, 0, 0, 1, 1);
+    wl_surface_commit(w->surface);  // the picture's new place counts from here
+}
+
+// A point of the window, as the desktop has it.
+void to_desktop(const ViewWin* w, int& x, int& y) {
+    if (!w->picture || w->shown_w <= 0 || w->shown_h <= 0) return;
+    x = std::clamp(static_cast<int>(int64_t(x - w->off_x) * w->buf_w / w->shown_w), 0, w->buf_w - 1);
+    y = std::clamp(static_cast<int>(int64_t(y - w->off_y) * w->buf_h / w->shown_h), 0, w->buf_h - 1);
+}
+
+void send_size(ViewWin* w) {
+    const App* a = w->app;
+    const bool own = w->picture && a->desk_w > 0;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "z %d %d %d", own ? a->desk_w : w->width, own ? a->desk_h : w->height, 96 * a->desk_scale / 100);
+    send_win(w, buf);
+}
+
+bool read_display(App* a) {
+    struct stat st{};
+    if (a->display_file.empty() || ::stat(a->display_file.c_str(), &st) != 0) return false;
+    if (st.st_mtim.tv_sec == a->display_time.tv_sec && st.st_mtim.tv_nsec == a->display_time.tv_nsec) return false;
+    a->display_time = st.st_mtim;
+    FILE* f = std::fopen(a->display_file.c_str(), "r");
+    if (!f) return false;
+    int w = 0, h = 0, scale = 100, full = 0;
+    const int n = std::fscanf(f, "%d %d %d %d", &w, &h, &scale, &full);
+    std::fclose(f);
+    if (n != 4) return false;
+    const bool own = w >= 640 && h >= 480 && w <= 7680 && h <= 4320;
+    a->desk_w = own ? w : 0, a->desk_h = own ? h : 0;
+    a->desk_scale = std::clamp(scale, 100, 500);
+    a->desk_full = full != 0;
+    return true;
+}
+
+void show_full(ViewWin* w) {
+    if (!w->toplevel) return;
+    if (w->app->desk_full) xdg_toplevel_set_fullscreen(w->toplevel, nullptr);
+    else xdg_toplevel_unset_fullscreen(w->toplevel);
+}
+
+// Ctrl+Alt+Enter, which also works when the settings window is behind the desktop.
+void switch_full(App* a) {
+    if (a->seamless || a->wins.empty()) return;
+    a->desk_full = !a->desk_full;
+    show_full(a->wins[0].get());
+    if (a->display_file.empty()) return;
+    if (FILE* f = std::fopen(a->display_file.c_str(), "w")) {
+        std::fprintf(f, "%d %d %d %d\n", a->desk_w, a->desk_h, a->desk_scale, a->desk_full ? 1 : 0);
+        std::fclose(f);
+    }
+    read_display(a);
 }
 
 // ---- Wayland clipboard bridge (text + DIB/BMP image via wl-copy / wl-paste) ---------------
@@ -477,6 +571,7 @@ void ptr_motion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y) {
     ViewWin* target = a->ptr_win->is_popup && a->ptr_win->parent ? a->ptr_win->parent : a->ptr_win;
     int mx = a->ptr_win->is_popup ? (a->ptr_win->rel_x + a->ptr_win->ptr_x) : a->ptr_win->ptr_x;
     int my = a->ptr_win->is_popup ? (a->ptr_win->rel_y + a->ptr_win->ptr_y) : a->ptr_win->ptr_y;
+    to_desktop(target, mx, my);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "m %d %d %u", mx, my, a->buttons);
     send_win(target, buf);
@@ -503,6 +598,7 @@ void ptr_button(void* data, wl_pointer*, uint32_t serial, uint32_t, uint32_t but
     ViewWin* target = a->ptr_win->is_popup && a->ptr_win->parent ? a->ptr_win->parent : a->ptr_win;
     int mx = a->ptr_win->is_popup ? (a->ptr_win->rel_x + a->ptr_win->ptr_x) : a->ptr_win->ptr_x;
     int my = a->ptr_win->is_popup ? (a->ptr_win->rel_y + a->ptr_win->ptr_y) : a->ptr_win->ptr_y;
+    to_desktop(target, mx, my);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "m %d %d %u", mx, my, a->buttons);
     send_win(target, buf);
@@ -894,6 +990,7 @@ void kbd_key(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, 
     auto* a = static_cast<App*>(data);
     a->last_input_serial = serial;
     bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (down && key == KEY_ENTER && (a->held_vk[0xA2] || a->held_vk[0xA3]) && (a->held_vk[0xA4] || a->held_vk[0xA5])) return switch_full(a);
     uint8_t vk = evdev_to_vk(key);
     uint32_t types = down && a->xkb_st ? xkb_state_key_get_utf32(a->xkb_st, key + 8) : 0;
     if (types < 0x20 || types == 0x7F || types > 0xFFFF) types = 0;
@@ -990,6 +1087,7 @@ void xdg_surf_configure(void* data, xdg_surface* surf, uint32_t serial) {
     auto* w = static_cast<ViewWin*>(data);
     xdg_surface_ack_configure(surf, serial);
     w->configured = true;
+    if (w->picture) return w->buffer ? lay_out(w) : void();
     if (w->buffer && w->surface) {
         wl_surface_attach(w->surface, w->buffer, 0, 0);
         wl_surface_damage_buffer(w->surface, 0, 0, w->buf_w, w->buf_h);
@@ -1017,9 +1115,9 @@ void toplevel_configure(void* data, xdg_toplevel*, int32_t w, int32_t h, wl_arra
         if (!win->resizable && win->hwnd != 0) return;
         win->width = w;
         win->height = h;
+        if (!win->hwnd) return send_size(win);
         char buf[64];
-        if (win->hwnd) std::snprintf(buf, sizeof(buf), "v %llu %d %d", (unsigned long long)win->hwnd, w, h);
-        else std::snprintf(buf, sizeof(buf), "z %d %d", w, h);
+        std::snprintf(buf, sizeof(buf), "v %llu %d %d", (unsigned long long)win->hwnd, w, h);
         send_win(win, buf);
     }
 }
@@ -1039,6 +1137,10 @@ void reg_global(void* data, wl_registry* reg, uint32_t id, const char* iface, ui
     auto* a = static_cast<App*>(data);
     if (std::strcmp(iface, wl_compositor_interface.name) == 0) {
         a->compositor = static_cast<wl_compositor*>(wl_registry_bind(reg, id, &wl_compositor_interface, std::min(ver, 4u)));
+    } else if (std::strcmp(iface, wl_subcompositor_interface.name) == 0) {
+        a->subcompositor = static_cast<wl_subcompositor*>(wl_registry_bind(reg, id, &wl_subcompositor_interface, 1));
+    } else if (std::strcmp(iface, wp_viewporter_interface.name) == 0) {
+        a->viewporter = static_cast<wp_viewporter*>(wl_registry_bind(reg, id, &wp_viewporter_interface, 1));
     } else if (std::strcmp(iface, wl_shm_interface.name) == 0) {
         a->shm = static_cast<wl_shm*>(wl_registry_bind(reg, id, &wl_shm_interface, 1));
     } else if (std::strcmp(iface, xdg_wm_base_interface.name) == 0) {
@@ -1104,6 +1206,7 @@ void attach_frame(ViewWin* w, int fd, int fw, int fh, int stride, int header) {
     w->buffer = wl_shm_pool_create_buffer(
         w->pool, header, fw, fh, stride,
         w->hwnd ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
+    if (w->picture) return lay_out(w);
     if (w->configured && w->surface) {
         wl_surface_attach(w->surface, w->buffer, 0, 0);
         wl_surface_damage_buffer(w->surface, 0, 0, fw, fh);
@@ -1129,6 +1232,10 @@ void destroy_win(ViewWin* w) {
     if (w->buffer) { wl_buffer_destroy(w->buffer); w->buffer = nullptr; }
     if (w->pool) { wl_shm_pool_destroy(w->pool); w->pool = nullptr; }
     if (w->frame_fd >= 0) { ::close(w->frame_fd); w->frame_fd = -1; }
+    if (w->picture_view) { wp_viewport_destroy(w->picture_view); w->picture_view = nullptr; }
+    if (w->back_view) { wp_viewport_destroy(w->back_view); w->back_view = nullptr; }
+    if (w->sub) { wl_subsurface_destroy(w->sub); w->sub = nullptr; }
+    if (w->picture) { wl_surface_destroy(w->picture); w->picture = nullptr; }
     if (w->popup) { xdg_popup_destroy(w->popup); w->popup = nullptr; }
     if (w->toplevel) { xdg_toplevel_destroy(w->toplevel); w->toplevel = nullptr; }
     if (w->xdg_surf) { xdg_surface_destroy(w->xdg_surf); w->xdg_surf = nullptr; }
@@ -1220,16 +1327,41 @@ ViewWin* create_win(App* a, uint64_t hwnd, int w, int h, bool resizable, const s
         xdg_toplevel_icon_manager_v1_set_icon(a->icon_mgr, win->toplevel, icon);
         xdg_toplevel_icon_v1_destroy(icon);
     }
+    if (!hwnd && a->subcompositor && a->viewporter) {
+        if (!a->black) {
+            const int fd = memfd_create("padrosnt-black", MFD_CLOEXEC);
+            if (fd >= 0 && ftruncate(fd, 4) == 0) {
+                wl_shm_pool* pool = wl_shm_create_pool(a->shm, fd, 4);
+                a->black = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_XRGB8888);
+                wl_shm_pool_destroy(pool);
+            }
+            if (fd >= 0) ::close(fd);
+        }
+        if (a->black) {
+            win->picture = wl_compositor_create_surface(a->compositor);
+            win->sub = wl_subcompositor_get_subsurface(a->subcompositor, win->picture, win->surface);
+            wl_subsurface_set_desync(win->sub);
+            wl_region* none = wl_compositor_create_region(a->compositor);  // the mouse is the window's
+            wl_surface_set_input_region(win->picture, none);
+            wl_region_destroy(none);
+            win->picture_view = wp_viewporter_get_viewport(a->viewporter, win->picture);
+            win->back_view = wp_viewporter_get_viewport(a->viewporter, win->surface);
+        }
+    }
+    if (!hwnd && a->desk_full) xdg_toplevel_set_fullscreen(win->toplevel, nullptr);
     if (hwnd && !resizable) {
         xdg_toplevel_set_min_size(win->toplevel, win->width, win->height);
         xdg_toplevel_set_max_size(win->toplevel, win->width, win->height);
     }
     wl_surface_commit(win->surface);
 
-    char init_msg[64];
-    if (hwnd) std::snprintf(init_msg, sizeof(init_msg), "v %llu %d %d", (unsigned long long)hwnd, win->width, win->height);
-    else std::snprintf(init_msg, sizeof(init_msg), "z %d %d", win->width, win->height);
-    send_win(win.get(), init_msg);
+    if (hwnd) {
+        char init_msg[64];
+        std::snprintf(init_msg, sizeof(init_msg), "v %llu %d %d", (unsigned long long)hwnd, win->width, win->height);
+        send_win(win.get(), init_msg);
+    } else {
+        send_size(win.get());
+    }
 
     ViewWin* raw = win.get();
     a->wins.push_back(std::move(win));
@@ -1309,9 +1441,10 @@ void handle_view_line(ViewWin* w, const std::string& line, int& pending_fd) {
         int x = 0, y = 0, dw = 0, dh = 0;
         if (std::sscanf(line.c_str() + 1, "%d %d %d %d", &x, &y, &dw, &dh) == 4) {
             if (w->buffer && w->configured && w->surface) {
-                wl_surface_attach(w->surface, w->buffer, 0, 0);
-                wl_surface_damage_buffer(w->surface, x, y, dw, dh);
-                wl_surface_commit(w->surface);
+                wl_surface* to = picture_of(w);
+                wl_surface_attach(to, w->buffer, 0, 0);
+                wl_surface_damage_buffer(to, x, y, dw, dh);
+                wl_surface_commit(to);
             }
             send_win(w, "g");
         }
@@ -1486,7 +1619,7 @@ void open_on_linux(const std::string& verb, const std::string& target) {
             std::string dir = (sl != std::string::npos && sl > 0) ? target.substr(0, sl) : target;
             execlp("xdg-open", "xdg-open", dir.c_str(), static_cast<char*>(nullptr));
         } else if (verb == "menu") {  // the taskbar's button with three lines
-            if (const char* menu = std::getenv("POCKETNT_MENU")) execlp("python3", "python3", "-I", menu, static_cast<char*>(nullptr));
+            if (const char* menu = std::getenv("POCKETNT_MENU")) execlp("python3", "python3", "-I", menu, target == "display" ? "--goruntu" : nullptr, static_cast<char*>(nullptr));
         } else if (verb == "open") {
             execlp("xdg-open", "xdg-open", target.c_str(), static_cast<char*>(nullptr));
         }
@@ -1596,6 +1729,7 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.init_h = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--seamless") == 0) a.seamless = true;
         else if (std::strcmp(argv[i], "--desktop") == 0) a.seamless = false;
+        else if (std::strcmp(argv[i], "--display") == 0 && i + 1 < argc) a.display_file = argv[++i];
         else if (std::strcmp(argv[i], "--app-id") == 0 && i + 1 < argc) a.app_id_override = argv[++i];
         else if (std::strcmp(argv[i], "--run") == 0) {
             while (i + 1 < argc) run_cmd.emplace_back(argv[++i]);
@@ -1627,6 +1761,7 @@ int main(int argc, char** argv) {
         // Hidden desktop controller: 0 0 tells PocketNT not to composite the blue desktop.
         send_ctrl(&a, "z 0 0");
     } else {
+        read_display(&a);
         std::string aid = a.app_id_override.empty() ? "pocketnt" : a.app_id_override;
         if (!create_win(&a, 0, a.init_w, a.init_h, true, "PadrosNT", aid)) {
             std::fprintf(stderr, "pntwayland: cannot connect to session socket @%s\n", a.session.c_str());
@@ -1664,6 +1799,15 @@ int main(int argc, char** argv) {
         for (auto& w : a.wins) pfds.push_back({w->sock, POLLIN, 0});
 
         repeat_key(&a);
+        if (const int64_t now = mono_ms(); !a.seamless && now - a.display_looked >= 200) {
+            a.display_looked = now;
+            const bool was_full = a.desk_full;
+            if (read_display(&a) && !a.wins.empty()) {
+                if (was_full != a.desk_full) show_full(a.wins[0].get());
+                send_size(a.wins[0].get());
+                wl_display_flush(a.display);
+            }
+        }
         const int wait = a.rep_vk && a.rep_rate > 0 ? static_cast<int>(std::clamp<int64_t>(a.rep_next - mono_ms(), 0, 100)) : 100;
         int r = ::poll(pfds.data(), pfds.size(), wait);
         if (r > 0 && (pfds[0].revents & POLLIN)) {
@@ -1741,6 +1885,9 @@ int main(int argc, char** argv) {
     }
     if (a.data_dev) wl_data_device_destroy(a.data_dev);
     if (a.data_dev_mgr) wl_data_device_manager_destroy(a.data_dev_mgr);
+    if (a.black) wl_buffer_destroy(a.black);
+    if (a.viewporter) wp_viewporter_destroy(a.viewporter);
+    if (a.subcompositor) wl_subcompositor_destroy(a.subcompositor);
     if (a.icon_mgr) xdg_toplevel_icon_manager_v1_destroy(a.icon_mgr);
     if (a.cursor_shape_dev) wp_cursor_shape_device_v1_destroy(a.cursor_shape_dev);
     if (a.cursor_shape_mgr) wp_cursor_shape_manager_v1_destroy(a.cursor_shape_mgr);

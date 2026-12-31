@@ -10,7 +10,8 @@ mkdir -p "$t/$b" "$t/linux"
 cp -r $b/{pocketnt,pntsetup,pntwayland,pntsound,windows} "$t/$b/"
 [ -f "$t/$b/windows/System32/pntshell.exe" ] || { echo "pntshell.exe yok, önce scripts/build_shell.sh" >&2; exit 1; }
 cp linux/{padrosnt.sh,padrosnt.svg,baslatici.py,pnttray.py,windows-images-x64.txt} "$t/linux/"
-cp LICENSE ADDITIONAL-TERMS.md README_LINUX.md "$t/"
+cp -r linux/fonts "$t/linux/"
+cp LICENSE ADDITIONAL-TERMS.md README.md README_LINUX.md "$t/"
 echo "$surum" >"$t/SURUM"
 cd build/paket
 tar -C "$t" --owner=0 --group=0 -czf padrosnt-linux-x64.tar.gz .

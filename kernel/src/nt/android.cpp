@@ -16,7 +16,7 @@ NTSTATUS android_ioctl(u32 code, u64 in, u32 in_len) {
     if (tab == std::u16string::npos) return st::INVALID_PARAMETER;
     const std::u16string verb = text.substr(0, tab);
     std::string what = narrow(text.substr(tab + 1));
-    if (verb == u"menu") return win32k::tell_display("menu ") ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
+    if (verb == u"menu") return win32k::tell_display(what == "display" ? "menu display" : "menu ") ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
     if (verb == u"taskbar") {  // where its button for the app's menu is, a number
         if (what.empty() || what.size() > 4 || !std::all_of(what.begin(), what.end(), [](char c) { return c >= '0' && c <= '9'; })) return st::INVALID_PARAMETER;
         return win32k::tell_display("taskbar " + what) ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;

@@ -21,6 +21,7 @@ SHARE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
 ROOT = Path(os.environ.get("POCKETNT_ROOTFS") or next((p for p in (SHARE / "padrosnt/rootfs", SHARE / "pocketnt/rootfs") if p.is_dir()), SHARE / "padrosnt/rootfs"))
 CACHE = Path(os.environ.get("POCKETNT_CACHE") or Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "padrosnt")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "padrosnt/baslatici.json"
+DISPLAY = CONFIG.with_name("goruntu")  # genişlik yükseklik (0 0: pencereninki), yüzde ölçek, tam ekran; pntwayland izler
 STATE = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"pocketnt-{os.getuid()}.oturum"
 
 TOOLS = [
@@ -207,7 +208,7 @@ def is_installed():
 
 
 def load_config():
-    out = {"programlar": [], "genislik": 1280, "yukseklik": 800}
+    out = {"programlar": []}
     try:
         out.update(json.loads(CONFIG.read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -220,6 +221,21 @@ def save_config(config):
     new = CONFIG.with_suffix(".yeni")
     new.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
     new.replace(CONFIG)
+
+
+def load_display():
+    try:
+        w, h, scale, full = map(int, DISPLAY.read_text().split())
+        return [w, h, scale, full]
+    except (OSError, ValueError):
+        return [0, 0, 100, 0]
+
+
+def save_display(values):
+    DISPLAY.parent.mkdir(parents=True, exist_ok=True)
+    new = DISPLAY.with_suffix(".yeni")
+    new.write_text(" ".join(map(str, values)) + "\n")
+    new.replace(DISPLAY)
 
 
 # --- Pencere -------------------------------------------------------------------------------------
@@ -449,8 +465,7 @@ class Window(Adw.ApplicationWindow):
         self.start(command(program), program["ad"])
 
     def start(self, args, name):
-        env = dict(os.environ, POCKETNT_GUI="0",
-                   POCKETNT_WIDTH=str(self.config["genislik"]), POCKETNT_HEIGHT=str(self.config["yukseklik"]))
+        env = dict(os.environ, POCKETNT_GUI="0")
         # Çıktı dosyaya gider ve süreç ayrı oturumdadır: bu pencere kapanınca Windows çalışmayı sürdürür.
         out = tempfile.TemporaryFile()
         job = subprocess.Popen([SCRIPT, *args], env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
@@ -492,25 +507,7 @@ class Window(Adw.ApplicationWindow):
         return GLib.SOURCE_CONTINUE
 
     def settings(self):
-        dialog = Adw.PreferencesDialog(title="Ayarlar")
-        page = Adw.PreferencesPage()
-        group = Adw.PreferencesGroup(title="Ekran", description="Windows masaüstünün açılıştaki boyutu. Pencereyi büyütünce masaüstü de büyür.")
-        rows = []
-        for key, title, low, high in (("genislik", "Genişlik", 640, 7680), ("yukseklik", "Yükseklik", 480, 4320)):
-            row = Adw.SpinRow.new_with_range(low, high, 10)
-            row.set_title(title)
-            row.set_value(self.config[key])
-            group.add(row)
-            rows.append((key, row))
-        page.add(group)
-        dialog.add(page)
-
-        def closed(*_):
-            for key, row in rows:
-                self.config[key] = int(row.get_value())
-            save_config(self.config)
-        dialog.connect("closed", closed)
-        dialog.present(self)
+        DisplayWindow(self.get_application()).present()
 
     # Kurulum
 
@@ -616,6 +613,54 @@ class Window(Adw.ApplicationWindow):
         return True
 
 
+class DisplayWindow(Adw.ApplicationWindow):
+    """Masaüstündeki "Görüntü ayarları". Her değişiklik hemen kaydedilir, açık Windows masaüstü ona uyar."""
+    SIZES = [(800, 600), (1024, 768), (1280, 720), (1280, 800), (1366, 768), (1440, 900), (1600, 900), (1920, 1080), (1920, 1200),
+             (2560, 1440), (2560, 1600), (3440, 1440), (3840, 2160)]
+    SCALES = [100, 125, 150, 175, 200, 250, 300]
+
+    def __init__(self, app):
+        super().__init__(application=app, title="Görüntü ayarları", default_width=480, default_height=420)
+        self.values = load_display()
+        w, h, scale, full = self.values
+        monitors = [m.get_geometry() for m in Gdk.Display.get_default().get_monitors()]
+        most_w, most_h = max((m.width for m in monitors), default=7680), max((m.height for m in monitors), default=4320)
+        sizes = {k for k in self.SIZES if k[0] <= most_w and k[1] <= most_h} | {(m.width, m.height) for m in monitors if m.width >= 640 and m.height >= 480}
+        if w and h:
+            sizes.add((w, h))
+        self.sizes = [(0, 0), *sorted(sizes)]
+        self.scales = sorted({*self.SCALES, scale})
+
+        self.size = Adw.ComboRow(title="Çözünürlük", subtitle="Seçilen çözünürlük pencereye sığdırılır",
+                                 model=Gtk.StringList.new(["Pencereye uy (önerilen)", *(f"{a} × {b}" for a, b in self.sizes[1:])]))
+        self.size.set_selected(self.sizes.index((w, h)))
+        self.scale = Adw.ComboRow(title="Ölçek", subtitle="Yazıların, uygulamaların ve öğelerin boyutu", model=Gtk.StringList.new([f"%{k}" for k in self.scales]))
+        self.scale.set_selected(self.scales.index(scale))
+        self.full = Adw.SwitchRow(title="Tam ekran", subtitle="Klavyeden: Ctrl+Alt+Enter", active=bool(full))
+        group = Adw.PreferencesGroup(title="Windows masaüstü", description="Değişiklikler hemen uygulanır. Tek tek açılan pencerelerde yalnız ölçek, "
+                                                                          "Windows yeniden açılınca geçerli olur.")
+        for row, signal in ((self.size, "notify::selected"), (self.scale, "notify::selected"), (self.full, "notify::active")):
+            group.add(row)
+            row.connect(signal, self.changed)
+        page = Adw.PreferencesPage()
+        page.add(group)
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_content(view)
+        self.connect("notify::is-active", self.look)
+
+    def changed(self, *_):
+        new = [*self.sizes[self.size.get_selected()], self.scales[self.scale.get_selected()], int(self.full.get_active())]
+        if new != self.values:
+            self.values = new
+            save_display(new)
+
+    def look(self, *_):  # tam ekran bu arada klavyeden değişmiş olabilir
+        if self.is_active():
+            self.values[3] = load_display()[3]
+            self.full.set_active(bool(self.values[3]))
+
+
 def last_error(output):
     lines = [s.strip() for s in re.split(r"[\r\n]+", output.decode("utf-8", "replace")) if s.strip()]
     return next((s.removeprefix("padrosnt: ") for s in reversed(lines) if s.startswith("padrosnt: ")), "")
@@ -623,10 +668,12 @@ def last_error(output):
 
 class App(Adw.Application):
     def __init__(self):
-        super().__init__(application_id="io.github.padrosum.PadrosNT")
+        super().__init__(application_id="io.github.padrosum.PadrosNT", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
 
-    def do_activate(self):
-        (self.get_active_window() or Window(self)).present()
+    def do_command_line(self, line):
+        kind = DisplayWindow if "--goruntu" in line.get_arguments() else Window
+        (next((w for w in self.get_windows() if isinstance(w, kind)), None) or kind(self)).present()
+        return 0
 
 
 if __name__ == "__main__":

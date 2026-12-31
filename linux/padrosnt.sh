@@ -2,6 +2,7 @@
 # Tek komut: Windows yoksa Microsoft'tan indirir, doğrular ve kurar; varsa programı başlatır.
 #   ./linux/padrosnt.sh                    başlatıcı pencere (Windows yoksa önce kurulum)
 #   ./linux/padrosnt.sh --masaustu         Windows masaüstü: Başlat, görev çubuğu, simgeler
+#   ./linux/padrosnt.sh --goruntu          çözünürlük, ölçek ve tam ekran
 #   ./linux/padrosnt.sh notepad.exe        bir Windows programı
 #   ./linux/padrosnt.sh ~/İndirilenler/kur.exe   Linux'taki bir .exe
 #   ./linux/padrosnt.sh --kur [--dil tr-tr] [--imaj DOSYA] [--imaji-sakla] [--lisansi-kabul-ediyorum]
@@ -19,6 +20,7 @@ root=${POCKETNT_ROOTFS:-$data/rootfs}
 cache=${POCKETNT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/padrosnt}
 state=${XDG_RUNTIME_DIR:-/tmp}/pocketnt-$UID.oturum  # adı değişmez: eski sürümün açtığı Windows da tanınsın
 id=io.github.padrosum.PadrosNT
+goruntu=${XDG_CONFIG_HOME:-$HOME/.config}/padrosnt/goruntu  # "genişlik yükseklik ölçek tamekran", ayar penceresi yazar
 gui=0
 [ -t 0 ] || { command -v zenity >/dev/null && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && gui=1; }
 [ -z "${POCKETNT_GUI:-}" ] || gui=$POCKETNT_GUI
@@ -76,12 +78,16 @@ dogrula() {  # DOSYA -> sha256
     cut -d' ' -f1 "$out"; rm -f "$out"
 }
 
-# Ses, yardımcı DLL'ler ve masaüstü kabuğu; derlenen sürüm değiştiyse kurulu Windows'taki de değişir.
+# Ses, yardımcı DLL'ler, masaüstü kabuğu ve Padros yazı tipi; derlenen sürüm değiştiyse kurulu Windows'taki de değişir.
 yardimcilar() {
     local f to
     for f in "$bin"/windows/System32/* "$bin"/windows/SysWOW64/*; do
         to=$1/Windows/${f#"$bin/windows/"}
         [ ! -f "$f" ] || [ ! -d "$(dirname "$to")" ] || cmp -s "$f" "$to" || cp "$f" "$to"
+    done
+    for f in "$here"/fonts/*.ttf; do
+        to=$1/Windows/Fonts/${f##*/}
+        [ ! -f "$f" ] || [ ! -d "$1/Windows/Fonts" ] || cmp -s "$f" "$to" || cp "$f" "$to"
     done
 }
 
@@ -238,6 +244,10 @@ P
     fi
     ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
     session=pocketnt-$UID-$$
+    local gw=0 gh=0 olcek=100 tam=0
+    [ ! -f "$goruntu" ] || read -r gw gh olcek tam <"$goruntu" || true
+    [[ "$olcek" =~ ^[1-5][0-9][0-9]$ ]] || olcek=100
+    export POCKETNT_DPI=$((96 * olcek / 100))
     mkdir -p "$cache"
     yardimcilar "$root"
     local v=(); [ "${POCKETNT_VERBOSE:-0}" = 0 ] || v=(-v)
@@ -251,7 +261,7 @@ P
     local mode=--seamless app=$id code=0
     [ $masaustu = 0 ] || { mode=--desktop; app=$id.Masaustu; }
     [ $masaustu = 1 ] && echo masaustu >"$state.tur" || rm -f "$state.tur"
-    "$bin/pntwayland" --session "$session" $mode --app-id $app --width "${POCKETNT_WIDTH:-1280}" --height "${POCKETNT_HEIGHT:-800}" --run "$@" 2>>"$cache/cikti.log" || code=$?
+    "$bin/pntwayland" --session "$session" $mode --app-id $app --display "$goruntu" --width "${POCKETNT_WIDTH:-1280}" --height "${POCKETNT_HEIGHT:-800}" --run "$@" 2>>"$cache/cikti.log" || code=$?
     if [ $code = 75 ]; then  # Başlat menüsünden "Yeniden başlat"
         durdur >/dev/null; trap - EXIT
         calistir "$@"
@@ -276,10 +286,11 @@ temizle() { trap - INT TERM; [ -z "$is" ] || kill "$is" 2>/dev/null || true; [ -
 trap temizle INT TERM
 
 case ${1:-} in
-    -h | --help | --yardim) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit ;;
+    -h | --help | --yardim) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit ;;
     --kur) shift; kur "$@"; exit ;;
     --menu) menu; exit ;;
     --durdur) durdur; exit ;;
+    --goruntu) exec python3 -I "$here/baslatici.py" --goruntu ;;
     --masaustu)
         [ -d "$root" ] || kur
         [ -f "$bin/windows/System32/pntshell.exe" ] || hata "Masaüstü kabuğu derlenmemiş: $bin/windows/System32/pntshell.exe"

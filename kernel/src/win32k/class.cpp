@@ -204,7 +204,8 @@ NTSYS(NtUserRegisterClassExWOW) {
     if (!wc) return 0;
     register_system_classes(c);
     // user32 registers its own controls when a window first names one. They are there already.
-    if (c.arg32(4)) {
+    // Newer builds have flags above the number. comctl32 6 registers its own "6.0.x!Button", which has no such number and is another class.
+    if (const u32 fnid = c.arg32(4) & 0xFFFF; fnid >= 0x29A && fnid <= 0x2AA) {
         for (const Name& n : {plain, versioned}) {
             u16 atom = n.atom;
             if (!atom && (n.text.empty() || !nt_success(atom_find(user_atoms(), n.text, atom)))) continue;

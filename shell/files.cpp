@@ -336,7 +336,7 @@ int background(const wchar_t *file) {
 int settings(const wchar_t *uri) {
     // By how the page's name begins. "" is the menu of the app: it has the size of what is on the screen.
     static const struct { const wchar_t *page, *file, *args; } kPages[] = {
-        {L"display", L"", nullptr}, {L"screenrotation", L"", nullptr}, {L"nightlight", L"", nullptr},
+        {L"display", L"", L"display"}, {L"screenrotation", L"", L"display"}, {L"nightlight", L"", nullptr},
         {L"personalization", nullptr, nullptr}, {L"themes", nullptr, nullptr},  // the picture of the desktop
         {L"appsfeatures", L"control.exe", L"appwiz.cpl"}, {L"optionalfeatures", L"control.exe", L"appwiz.cpl"},
         {L"network", L"control.exe", L"ncpa.cpl"}, {L"sound", L"control.exe", L"mmsys.cpl"}, {L"apps-volume", L"control.exe", L"mmsys.cpl"},
@@ -360,7 +360,7 @@ int settings(const wchar_t *uri) {
         CoUninitialize();
         return path.empty() ? 0 : background(path.c_str());
     }
-    const bool ok = *file ? start(file, args, L"") : ui::to_android(L"menu", L"") || start(L"control.exe", L"", L"");
+    const bool ok = *file ? start(file, args, L"") : ui::to_android(L"menu", args ? args : L"") || start(L"control.exe", L"", L"");
     CoUninitialize();
     return ok ? 0 : 1;
 }

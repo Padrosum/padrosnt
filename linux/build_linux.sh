@@ -26,11 +26,12 @@ declare -A PROTOS=(
     ["text-input-unstable-v3"]="unstable/text-input/text-input-unstable-v3.xml"
     ["tablet-unstable-v2"]="unstable/tablet/tablet-unstable-v2.xml"
     ["cursor-shape-v1"]="staging/cursor-shape/cursor-shape-v1.xml"
+    ["viewporter"]="stable/viewporter/viewporter.xml"
     ["xdg-toplevel-icon-v1"]="staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml"
 )
 
 WL_OBJS=()
-for name in xdg-shell text-input-unstable-v3 tablet-unstable-v2 cursor-shape-v1 xdg-toplevel-icon-v1; do
+for name in xdg-shell text-input-unstable-v3 tablet-unstable-v2 cursor-shape-v1 viewporter xdg-toplevel-icon-v1; do
     xml="$WP_DIR/${PROTOS[$name]}"
     if [[ ! -f "$xml" ]]; then
         echo "ERROR: missing Wayland protocol XML: $xml" >&2

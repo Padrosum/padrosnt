@@ -22,8 +22,6 @@ içine kurulur, `padrosnt` komutu ve uygulama menüsündeki **PadrosNT** ile **P
 İlk açılışta dili ve lisans onayını sorar, Windows 11 Pro x64'ü (6-7 GB) doğrudan Microsoft'tan indirir, SHA-256 özetini denetler ve
 kurar. Yarım kalan indirme kaldığı yerden sürer. Windows 11 lisansı senin sorumluluğundadır; bu depoda Windows'a ait dosya yoktur.
 
-> Görüntü ayarları, Padros yazı tipi ve Firefox kurulumunun düzeltmesi 0.1.2 sürümüyle geliyor; yayımlanan sürüm şu an 0.1.0.
-
 | Gereken | |
 | --- | --- |
 | İşlemci | x86-64 |

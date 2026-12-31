@@ -1670,6 +1670,12 @@ static void fix_software_classes() {
                 if (RegNode* verb = reg_child(*shell, u"setdesktopwallpaper")) command(*verb, u"background");
     // Printing pictures is Photo Viewer's, too.
     if (!viewer) drop_key(ensure(ensure(kinds, u"image", false), u"shell", false), u"print");
+    // The font that comes with PadrosNT. DirectWrite's programs look for fonts here, not in the directory.
+    std::vector<std::u16string> fonts = split(u"\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts");
+    if (RegNode* list = nullptr; nt_success(walk(fonts, fonts.size(), false, list)) && program_there(u"\"C:\\Windows\\Fonts\\Padros-Regular.ttf\"")) {
+        set_sz(*list, u"Padros (TrueType)", u"Padros-Regular.ttf");
+        set_sz(*list, u"Padros Bold (TrueType)", u"Padros-Bold.ttf");
+    }
     // The Settings app needs the app platform. Its links open what the Control Panel has for them, or the menu of PocketNT.
     RegNode& settings = ensure(*classes, u"ms-settings", false);
     set_sz(settings, u"URL Protocol", u"");
