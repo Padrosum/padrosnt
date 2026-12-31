@@ -9,12 +9,16 @@ endif()
 
 file(GLOB POCKETNT_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.S src/nt/*.cpp src/win32k/*.cpp)
 add_executable(pocketnt ${POCKETNT_SOURCES})
+# Thread exit and NtCallbackReturn jump between stacks; the longjmp check that Ubuntu's gcc turns on takes that for an error and aborts.
+target_compile_options(pocketnt PRIVATE -U_FORTIFY_SOURCE)
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
   # On Linux x86-64, GS holds the Windows TEB (via arch_prctl) and PR_SET_SYSCALL_USER_DISPATCH
   # traps Windows syscalls without needing static linking. PIE places pocketnt around 0x55...
   # far from Windows image bases (0x400000, 0x140000000, 0x7FFE0000).
   target_compile_options(pocketnt PRIVATE -fPIE -mfsgsbase
+    # The stack protector reads its canary through FS, which on_sigsys changes for 32-bit programs.
+    -fno-stack-protector
     -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fno-rtti)
   target_link_options(pocketnt PRIVATE -pie -Wl,-z,noexecstack)
 else()

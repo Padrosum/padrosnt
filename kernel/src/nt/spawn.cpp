@@ -8,6 +8,7 @@
 #include <fcntl.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cerrno>
 #include <cstring>
 #include <mutex>
@@ -352,7 +353,8 @@ NTSYS(NtCreateUserProcess) {
         size_t pos = 0;
         next_tok(pos);  // argv[0]
         std::u16string verb = upcase(next_tok(pos));
-        if (verb == u"ANDROID") verb = upcase(next_tok(pos));
+        const bool to_linux = verb == u"ANDROID";
+        if (to_linux) verb = upcase(next_tok(pos));
         while (pos < args.size() && args[pos] == u' ') ++pos;
         std::u16string target = args.substr(pos);
         while (!target.empty() && (target.front() == u' ' || target.front() == u'"')) target.erase(target.begin());
@@ -366,9 +368,10 @@ NTSYS(NtCreateUserProcess) {
                 win32k::tell_display("open " + url);
                 return 0xC0000120;  // STATUS_CANCELLED (handled natively on Linux)
             }
+            // "open" alone asks the shell for the Windows program that opens the file.
             ResolvedPath rp;
             std::u16string nt = target.starts_with(u"\\??\\") ? target : (u"\\??\\" + target);
-            if (nt_success(resolve_nt_path(nt, rp)) && !rp.host.empty()) {
+            if (to_linux && nt_success(resolve_nt_path(nt, rp)) && !rp.host.empty()) {
                 char real[4096];
                 std::string host = ::realpath(rp.host.c_str(), real) ? std::string(real) : rp.host;
                 PN_INFO("[shell] redirecting file open -> %s", host.c_str());
@@ -376,7 +379,6 @@ NTSYS(NtCreateUserProcess) {
                 return 0xC0000120;
             }
         }
-        return 0xC0000120;  // Don't execute the placeholder PE on Linux
     }
 
     // Redirect browser / Windows URL handler launches (msedge.exe, OpenWith.exe, LaunchWinApp.exe, etc.)
@@ -451,8 +453,9 @@ NTSYS(NtCreateUserProcess) {
     spec.cmdline = ustr(pp, kCmdLine, normalized);
 
     // Redirect `explorer.exe /select,<path>` or `explorer.exe <path>` (e.g. LINE's "開啟資料夾")
-    // directly to the native Linux file manager (Nautilus / xdg-open).
-    if (upcase(spec.image).ends_with(u"\\EXPLORER.EXE") && !spec.cmdline.empty()) {
+    // directly to the native Linux file manager (Nautilus / xdg-open). The whole desktop has Explorer's own windows.
+    static const bool desktop = std::getenv("POCKETNT_DESKTOP") != nullptr;
+    if (!desktop && upcase(spec.image).ends_with(u"\\EXPLORER.EXE") && !spec.cmdline.empty()) {
         std::u16string args = spec.cmdline;
         // Skip argv[0] (quoted or unquoted)
         size_t pos = 0;

@@ -1,3 +1,6 @@
+> **PadrosNT**: bu depo PocketNT'nin x86-64 Linux için değiştirilmiş bir sürümüdür; kurulum ve kullanım: [README_LINUX.md](README_LINUX.md).
+> Aşağıdaki metin, tabanı olan PocketNT'nin kendi tanıtımıdır.
+
 <img src="site/static/icon.svg" width="96" height="96" alt="The PocketNT icon: the Android robot with a window in its body">
 
 # PocketNT

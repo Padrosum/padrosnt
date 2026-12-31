@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""Windows programları için başlatıcı pencere. Kurma, çalıştırma ve durdurma işini padrosnt.sh yapar."""
+import json
+import mmap
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE / "padrosnt.sh"
+IMAGES = HERE / "windows-images-x64.txt"
+HOME = Path.home()
+SHARE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+# Ad değişmeden önce kurulan Windows eski klasöründe kalır.
+ROOT = Path(os.environ.get("POCKETNT_ROOTFS") or next((p for p in (SHARE / "padrosnt/rootfs", SHARE / "pocketnt/rootfs") if p.is_dir()), SHARE / "padrosnt/rootfs"))
+CACHE = Path(os.environ.get("POCKETNT_CACHE") or Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "padrosnt")
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "padrosnt/baslatici.json"
+STATE = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"pocketnt-{os.getuid()}.oturum"
+
+TOOLS = [
+    ("Not Defteri", r"C:\Windows\System32\notepad.exe"),
+    ("Komut İstemi", r"C:\Windows\System32\cmd.exe"),
+    ("PowerShell", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+    ("Görev Yöneticisi", r"C:\Windows\System32\Taskmgr.exe"),
+    ("Kayıt Defteri", r"C:\Windows\regedit.exe"),
+    ("Denetim Masası", r"C:\Windows\System32\control.exe"),
+    ("Karakter Eşlem", r"C:\Windows\System32\charmap.exe"),
+]
+
+
+# --- Windows dosyaları ---------------------------------------------------------------------------
+
+def host_path(win):
+    """C:\\... ya da Z:\\... yolunun Linux'taki yeri; büyük/küçük harf ayrımı yapmaz. Yoksa None."""
+    drive, rest = win[:2].upper(), win[2:].replace("\\", "/").strip("/")
+    if drive not in ("C:", "Z:"):
+        return None
+    at = ROOT if drive == "C:" else Path("/")
+    for part in filter(None, rest.split("/")):
+        if part == "..":
+            return None
+        if not (at / part).exists():
+            try:
+                part = next(n for n in os.listdir(at) if n.lower() == part.lower())
+            except (StopIteration, OSError):
+                return None
+        at /= part
+    return at
+
+
+def win_path(path):
+    path = Path(path).resolve()
+    root = ROOT.resolve()
+    if path.is_relative_to(root):
+        return "C:\\" + str(path.relative_to(root)).replace("/", "\\")
+    return "Z:" + str(path).replace("/", "\\")
+
+
+def read_lnk(data):
+    """Bir .lnk kısayolunun (hedef, parametreler) bilgisi. Hedef yoksa ""."""
+    if len(data) < 76 or data[:4] != b"L\0\0\0":
+        return "", ""
+    flags = struct.unpack_from("<I", data, 20)[0]
+    at, target, args = 76, "", ""
+    if flags & 1:
+        at += 2 + struct.unpack_from("<H", data, at)[0]
+    if flags & 2:
+        size, head, kind, _, base = struct.unpack_from("<5I", data, at)
+        if kind & 1:
+            if head >= 0x24:
+                start = at + struct.unpack_from("<I", data, at + 28)[0]
+                target = data[start:at + size].decode("utf-16-le", "replace").split("\0")[0]
+            else:
+                target = data[at + base:at + size].split(b"\0")[0].decode("cp1254", "replace")
+        at += size
+    wide = 2 if flags & 0x80 else 1
+    for bit in (4, 8, 0x10, 0x20, 0x40):
+        if flags & bit:
+            n = struct.unpack_from("<H", data, at)[0] * wide
+            if bit == 0x20:
+                args = data[at + 2:at + 2 + n].decode("utf-16-le" if wide == 2 else "cp1254", "replace")
+            at += 2 + n
+    while at + 8 <= len(data):
+        size, sign = struct.unpack_from("<2I", data, at)
+        if size < 4:
+            break
+        if sign == 0xA0000001 and not target:
+            target = data[at + 268:at + 788].decode("utf-16-le", "replace").split("\0")[0]
+        at += size
+    for name, value in (("%windir%", r"C:\Windows"), ("%systemroot%", r"C:\Windows"), ("%programfiles%", r"C:\Program Files"),
+                        ("%programfiles(x86)%", r"C:\Program Files (x86)"), ("%systemdrive%", "C:")):
+        target = re.sub(re.escape(name), lambda _: value, target, flags=re.I)
+    return target, args
+
+
+def installed():
+    """Başlat menüsündeki, Windows'un kendisine ait olmayan programlar."""
+    found = {}
+    menus = [ROOT / "ProgramData/Microsoft/Windows/Start Menu", *ROOT.glob("Users/*/AppData/Roaming/Microsoft/Windows/Start Menu"),
+             ROOT / "Users/Public/Desktop", *ROOT.glob("Users/*/Desktop")]
+    for menu in menus:
+        for link in sorted(menu.rglob("*")):
+            if link.suffix.lower() != ".lnk":
+                continue
+            try:
+                target, args = read_lnk(link.read_bytes())
+            except (OSError, struct.error):
+                continue
+            low = target.lower()
+            if low.endswith(".exe") and not low.startswith("c:\\windows\\") and host_path(target):
+                found.setdefault((low, args), {"ad": link.stem, "yol": target, "arg": args})
+    return sorted(found.values(), key=lambda p: p["ad"].lower())
+
+
+def is_console(path):
+    """Komut satırı programı mı (PE alt sistemi 3)?"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        return struct.unpack_from("<H", head, struct.unpack_from("<I", head, 60)[0] + 92)[0] == 3
+    except (OSError, struct.error):
+        return False
+
+
+def command(program):
+    """padrosnt.sh'a verilecek program ve parametreleri."""
+    path, args = program["yol"], program.get("arg", "")
+    if (host := host_path(path)) and is_console(host):
+        # Doğrudan başlayan konsol programı penceresiz kalır; pencereli bir programın başlattığına Windows pencere verir.
+        return [r"C:\Windows\System32\rundll32.exe", "shell32.dll,ShellExec_RunDLL", path, *split(args)]
+    return [path, *split(args)]
+
+
+def split(args):
+    return [quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', args)]
+
+
+def exe_icon(path):
+    """Bir programın 48 piksele en yakın simgesi, .ico dosyası olarak; yoksa None."""
+    # Windows'un kendi programlarının simgeleri SystemResources altındaki .mun dosyalarındadır.
+    for file in (ROOT / "Windows/SystemResources" / (path.name + ".mun"), path):
+        try:
+            with open(file, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
+                icon = _icon(d)
+        except (OSError, ValueError, struct.error, StopIteration, KeyError):
+            continue
+        if icon:
+            return icon
+    return None
+
+
+def _icon(d):
+    pe = struct.unpack_from("<I", d, 60)[0]
+    if d[pe:pe + 4] != b"PE\0\0":
+        return None
+    count, opt = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+    dirs = pe + 24 + (112 if struct.unpack_from("<H", d, pe + 24)[0] == 0x20B else 96)
+    sections = [struct.unpack_from("<4I", d, pe + 24 + opt + 40 * i + 8) for i in range(count)]
+
+    def offset(rva):
+        return next(rva - va + raw for size, va, rawsize, raw in sections if va <= rva < va + max(size, rawsize))
+
+    base = struct.unpack_from("<I", d, dirs + 16)[0]
+    if not base:
+        return None
+    base = offset(base)
+
+    def entries(at):
+        named, ids = struct.unpack_from("<2H", d, at + 12)
+        return [struct.unpack_from("<2I", d, at + 16 + 8 * i) for i in range(named + ids)]
+
+    def data(at):  # ilk dil
+        while at & 0x80000000:
+            at = entries(base + (at & 0x7FFFFFFF))[0][1]
+        rva, size = struct.unpack_from("<2I", d, base + at)
+        start = offset(rva)
+        return d[start:start + size]
+
+    kinds = dict(entries(base))
+    groups = entries(base + (kinds[14] & 0x7FFFFFFF))
+    icons = dict(entries(base + (kinds[3] & 0x7FFFFFFF)))
+    group = data(groups[0][1])
+    items = [struct.unpack_from("<4B2HIH", group, 6 + 14 * i) for i in range(struct.unpack_from("<H", group, 4)[0])]
+    best = min(items, key=lambda e: ((e[0] or 256) < 48, abs((e[0] or 256) - 48), -e[5]))
+    image = data(icons[best[7]])
+    if image[:4] == b"\x89PNG":
+        return image
+    return struct.pack("<3H", 0, 1, 1) + struct.pack("<4B2H2I", *best[:6], len(image), 22) + image
+
+
+def running():
+    try:
+        pid = STATE.read_text().split()[1]
+        return os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)").endswith("/pocketnt")
+    except (OSError, IndexError):
+        return False
+
+
+def is_installed():
+    return (ROOT / "Windows/System32/ntdll.dll").exists()
+
+
+def load_config():
+    out = {"programlar": [], "genislik": 1280, "yukseklik": 800}
+    try:
+        out.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def save_config(config):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    new = CONFIG.with_suffix(".yeni")
+    new.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    new.replace(CONFIG)
+
+
+# --- Pencere -------------------------------------------------------------------------------------
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+LICENSE = ("Windows, Microsoft'undur ve bu programın parçası değildir. Doğrudan Microsoft'un sunucusundan indirilir, "
+           "Microsoft'un lisans koşulları geçerlidir.")
+WARNING = "Windows programları senin hesabınla çalışır ve Z: sürücüsünden bütün dosyalarına erişebilir. Güvenmediğin programı açma."
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="PadrosNT", default_width=760, default_height=620)
+        self.config = load_config()
+        self.jobs = []        # (süreç, çıktı dosyası, ad)
+        self.setup = None     # süren kurulum
+        self.icons = {}
+        self.view = None
+
+        for name, call in (("ac", self.choose), ("masaustu", lambda: self.start(["--masaustu"], "Windows masaüstü")), ("ayarlar", self.settings), ("dosyalar", lambda: self.open_dir(ROOT)),
+                           ("gunluk", lambda: self.open_dir(CACHE)), ("yenile", self.fill)):
+            action = Gio.SimpleAction(name=name)
+            action.connect("activate", lambda *_a, c=call: c())
+            self.add_action(action)
+        app.set_accels_for_action("win.ac", ["<Control>o"])
+        app.set_accels_for_action("win.yenile", ["F5"])
+        app.set_accels_for_action("window.close", ["<Control>w", "<Control>q"])
+
+        self.toasts = Adw.ToastOverlay()
+        self.set_content(self.toasts)
+        self.connect("close-request", self.on_close)
+        self.show_page()
+        GLib.timeout_add(700, self.tick)
+
+    def show_page(self):
+        self.toasts.set_child(self.programs_page() if is_installed() else self.setup_page())
+
+    def message(self, title, body):
+        dialog = Adw.AlertDialog(heading=title, body=body)
+        dialog.add_response("tamam", "Tamam")
+        dialog.present(self)
+
+    def open_dir(self, path):
+        Gtk.FileLauncher(file=Gio.File.new_for_path(str(path))).launch(self, None, None)
+
+    # Programlar
+
+    def programs_page(self):
+        self.view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.pack_start(Gtk.Button(child=Adw.ButtonContent(icon_name="document-open-symbolic", label=".exe aç"), action_name="win.ac"))
+        menu = Gio.Menu()
+        menu.append("Windows dosyaları (C:)", "win.dosyalar")
+        menu.append("Listeyi yenile", "win.yenile")
+        menu.append("Günlükler", "win.gunluk")
+        menu.append("Ayarlar", "win.ayarlar")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menü", primary=True))
+        self.view.add_top_bar(header)
+
+        self.banner = Adw.Banner(title="Windows çalışıyor", button_label="Kapat")
+        self.banner.connect("button-clicked", lambda *_: self.ask_stop())
+        self.view.add_top_bar(self.banner)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=24, margin_start=18, margin_end=18)
+        self.search = Gtk.SearchEntry(placeholder_text="Program ara")
+        self.search.connect("search-changed", lambda *_: self.filter())
+        self.search.connect("activate", lambda *_: self.run_first())
+        self.search.set_key_capture_widget(self)
+        box.append(self.search)
+        self.desktop = Gtk.Button(css_classes=["suggested-action"], action_name="win.masaustu", child=Adw.ButtonContent(
+            icon_name="user-desktop-symbolic", label="Windows masaüstünü aç", margin_top=8, margin_bottom=8))
+        self.desktop.set_tooltip_text("Başlat menüsü, görev çubuğu ve simgeleriyle Windows")
+        box.append(self.desktop)
+        self.groups = []
+        for title in ("Programların", "Windows araçları"):
+            label = Gtk.Label(label=title, xalign=0, css_classes=["heading"])
+            flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=2, max_children_per_line=8,
+                               row_spacing=6, column_spacing=6, valign=Gtk.Align.START)
+            flow.set_filter_func(lambda child: self.query() in child.program["ad"].lower())
+            box.append(label)
+            box.append(flow)
+            self.groups.append((label, flow))
+        self.empty = Gtk.Label(label="Henüz program yok. Bir .exe dosyasını buraya sürükle ya da “.exe aç” düğmesini kullan.",
+                               wrap=True, xalign=0, css_classes=["dim-label"])
+        box.insert_child_after(self.empty, self.groups[0][0])
+        self.nothing = Gtk.Label(label="Eşleşen program yok.", css_classes=["dim-label"], visible=False)
+        box.append(self.nothing)
+        self.view.set_content(Gtk.ScrolledWindow(child=Adw.Clamp(child=box, maximum_size=1000), hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True))
+
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", lambda _t, files, _x, _y: self.offer(files.get_files()[0].get_path()) or True)
+        self.view.add_controller(drop)
+        self.fill()
+        self.banner.set_revealed(running())
+        return self.view
+
+    def query(self):
+        return self.search.get_text().strip().lower()
+
+    def filter(self):
+        shown = 0
+        for label, flow in self.groups:
+            flow.invalidate_filter()
+            n = sum(self.query() in c.program["ad"].lower() for c in self.children(flow))
+            label.set_visible(n > 0 or not self.query())
+            shown += n
+        self.empty.set_visible(not self.query() and not self.groups[0][1].get_first_child())
+        self.nothing.set_visible(shown == 0)
+
+    @staticmethod
+    def children(flow):
+        child = flow.get_first_child()
+        while child:
+            yield child
+            child = child.get_next_sibling()
+
+    def run_first(self):
+        for _label, flow in self.groups:
+            for child in self.children(flow):
+                if self.query() in child.program["ad"].lower():
+                    return self.launch(child.program)
+
+    def fill(self):
+        if not self.view:
+            return
+        added = [dict(p, eklenen=True) for p in self.config["programlar"]]
+        mine = {p["yol"].lower() for p in added}
+        own = added + [p for p in installed() if p["yol"].lower() not in mine]
+        tools = [{"ad": name, "yol": path} for name, path in TOOLS if host_path(path)]
+        for (_label, flow), programs in zip(self.groups, (own, tools)):
+            flow.remove_all()
+            for program in programs:
+                flow.append(self.tile(program))
+        self.filter()
+
+    def tile(self, program):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_bottom=6)
+        box.append(self.picture(program["yol"]))
+        box.append(Gtk.Label(label=program["ad"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=14, wrap=True, lines=2,
+                             justify=Gtk.Justification.CENTER))
+        button = Gtk.Button(child=box, css_classes=["flat"], tooltip_text=program["yol"])
+        button.connect("clicked", lambda *_: self.launch(program))
+        if program.get("eklenen"):
+            click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+            click.connect("pressed", lambda *_: self.ask_remove(program))
+            button.add_controller(click)
+            button.set_tooltip_text(program["yol"] + "\nListeden kaldırmak için sağ tıkla")
+        child = Gtk.FlowBoxChild(child=button, focusable=False)
+        child.program = program
+        return child
+
+    def picture(self, win):
+        if win not in self.icons:
+            path, texture = host_path(win), None
+            raw = path and exe_icon(path)
+            if raw:
+                try:
+                    texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(raw))
+                except GLib.Error:
+                    pass
+            self.icons[win] = texture
+        image = Gtk.Image(pixel_size=48)
+        if self.icons[win]:
+            image.set_from_paintable(self.icons[win])
+        else:
+            image.set_from_icon_name("application-x-executable")
+        return image
+
+    def ask_remove(self, program):
+        dialog = Adw.AlertDialog(heading=f"{program['ad']} listeden kaldırılsın mı?", body="Programın dosyaları silinmez.")
+        dialog.add_response("hayir", "Vazgeç")
+        dialog.add_response("evet", "Kaldır")
+
+        def done(_d, answer):
+            if answer == "evet":
+                self.config["programlar"] = [p for p in self.config["programlar"] if p["yol"] != program["yol"]]
+                save_config(self.config)
+                self.fill()
+        dialog.connect("response", done)
+        dialog.present(self)
+
+    def choose(self):
+        if not is_installed():
+            return
+        exe = Gtk.FileFilter(name="Windows programları (.exe)")
+        exe.add_suffix("exe")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(exe)
+        dialog = Gtk.FileDialog(title="Windows programı seç", filters=filters)
+
+        def done(d, result):
+            try:
+                self.offer(d.open_finish(result).get_path())
+            except GLib.Error:
+                pass  # vazgeçildi
+        dialog.open(self, None, done)
+
+    def offer(self, path):
+        """Seçilen ya da sürüklenen dosya: çalıştır ya da listeye ekle."""
+        if not path or not path.lower().endswith(".exe") or not os.path.isfile(path):
+            self.message("Bu dosya açılamıyor", "Yalnız bilgisayarındaki .exe dosyaları açılır.")
+            return
+        program = {"ad": Path(path).stem, "yol": win_path(path)}
+        dialog = Adw.AlertDialog(heading=Path(path).name, body=WARNING)
+        dialog.add_response("vazgec", "Vazgeç")
+        dialog.add_response("ekle", "Listeye ekle")
+        dialog.add_response("calistir", "Çalıştır")
+        dialog.set_response_appearance("calistir", Adw.ResponseAppearance.SUGGESTED)
+
+        def done(_d, answer):
+            if answer == "calistir":
+                self.launch(program)
+            elif answer == "ekle" and all(p["yol"] != program["yol"] for p in self.config["programlar"]):
+                self.config["programlar"].append(program)
+                save_config(self.config)
+                self.fill()
+        dialog.connect("response", done)
+        dialog.present(self)
+
+    # Çalıştırma
+
+    def launch(self, program):
+        self.start(command(program), program["ad"])
+
+    def start(self, args, name):
+        env = dict(os.environ, POCKETNT_GUI="0",
+                   POCKETNT_WIDTH=str(self.config["genislik"]), POCKETNT_HEIGHT=str(self.config["yukseklik"]))
+        # Çıktı dosyaya gider ve süreç ayrı oturumdadır: bu pencere kapanınca Windows çalışmayı sürdürür.
+        out = tempfile.TemporaryFile()
+        job = subprocess.Popen([SCRIPT, *args], env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        self.jobs.append((job, out, name))
+        self.toasts.add_toast(Adw.Toast(title=f"{name} açılıyor", timeout=3))
+
+    def ask_stop(self):
+        dialog = Adw.AlertDialog(heading="Windows kapatılsın mı?", body="Açık Windows programları hemen kapanır, kaydedilmemiş işler kaybolur.")
+        dialog.add_response("hayir", "Vazgeç")
+        dialog.add_response("evet", "Kapat")
+        dialog.set_response_appearance("evet", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def done(_d, answer):
+            if answer == "evet":
+                for _job, out, _name in self.jobs:
+                    out.close()
+                self.jobs = [(job, None, name) for job, _out, name in self.jobs]  # kapanmaları hata sayılmaz
+                subprocess.Popen([SCRIPT, "--durdur"], env=dict(os.environ, POCKETNT_GUI="0"), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        dialog.connect("response", done)
+        dialog.present(self)
+
+    def tick(self):
+        if self.view:
+            now = running()
+            if self.banner.get_revealed() and not now:
+                self.fill()  # bir kurulum programı yeni kısayollar bırakmış olabilir
+            self.banner.set_revealed(now)
+        for item in self.jobs[:]:
+            job, out, name = item
+            if job.poll() is None:
+                continue
+            self.jobs.remove(item)
+            if out:
+                if job.returncode:
+                    out.seek(0)
+                    self.message(f"{name} açılamadı", last_error(out.read()) or f"Günlükler: {CACHE}")
+                out.close()
+        return GLib.SOURCE_CONTINUE
+
+    def settings(self):
+        dialog = Adw.PreferencesDialog(title="Ayarlar")
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(title="Ekran", description="Windows masaüstünün açılıştaki boyutu. Pencereyi büyütünce masaüstü de büyür.")
+        rows = []
+        for key, title, low, high in (("genislik", "Genişlik", 640, 7680), ("yukseklik", "Yükseklik", 480, 4320)):
+            row = Adw.SpinRow.new_with_range(low, high, 10)
+            row.set_title(title)
+            row.set_value(self.config[key])
+            group.add(row)
+            rows.append((key, row))
+        page.add(group)
+        dialog.add(page)
+
+        def closed(*_):
+            for key, row in rows:
+                self.config[key] = int(row.get_value())
+            save_config(self.config)
+        dialog.connect("closed", closed)
+        dialog.present(self)
+
+    # Kurulum
+
+    def setup_page(self):
+        self.view = None
+        page = Adw.ToolbarView()
+        page.add_top_bar(Adw.HeaderBar())
+        self.images = [line.split("\t") for line in IMAGES.read_text(encoding="utf-8").splitlines()]
+        codes = [i[0] for i in self.images]
+        mine = (os.environ.get("LANG") or "").split(".")[0].replace("_", "-").lower()
+
+        self.language = Adw.ComboRow(title="Windows dili", model=Gtk.StringList.new([i[1] for i in self.images]), enable_search=True,
+                                     expression=Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        self.language.set_selected(codes.index(mine if mine in codes else "en-us"))
+        self.language.connect("notify::selected", lambda *_: self.show_size())
+        self.accept = Adw.SwitchRow(title="Lisans koşullarını kabul ediyorum", subtitle="Windows 11 lisansım var")
+        self.accept.connect("notify::active", lambda *_: self.go.set_sensitive(self.accept.get_active()))
+        self.form = Adw.PreferencesGroup(description=f"{LICENSE}\n\n{WARNING}")
+        self.form.add(self.language)
+        self.form.add(self.accept)
+
+        self.go = Gtk.Button(label="İndir ve kur", halign=Gtk.Align.CENTER, sensitive=False, css_classes=["pill", "suggested-action"])
+        self.go.connect("clicked", lambda *_: self.stop_setup() if self.setup else self.start_setup())
+        self.progress = Gtk.ProgressBar(show_text=True, visible=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        for w in (self.form, self.progress, self.go):
+            box.append(w)
+        page.set_content(Adw.StatusPage(title="Windows'u kur", css_classes=["compact"],
+                                        description="Windows 11 Pro indirilir, doğrulanır ve ev klasörüne kurulur.",
+                                        child=Adw.Clamp(child=box, maximum_size=520)))
+        self.show_size()
+        return page
+
+    def show_size(self):
+        self.language.set_subtitle(f"İndirme {int(self.images[self.language.get_selected()][2]) / 1e9:.1f} GB".replace(".", ","))
+
+    def start_setup(self):
+        code = self.images[self.language.get_selected()][0]
+        self.setup = subprocess.Popen([SCRIPT, "--kur", "--dil", code, "--lisansi-kabul-ediyorum"], env=dict(os.environ, POCKETNT_GUI="0"),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+        self.stopped = False
+        self.form.set_sensitive(False)
+        self.progress.set_visible(True)
+        self.progress.set_fraction(0)
+        self.progress.set_text("Hazırlanıyor")
+        self.go.set_label("Durdur")
+        self.go.remove_css_class("suggested-action")
+        threading.Thread(target=self.follow, args=(self.setup,), daemon=True).start()
+
+    def follow(self, job):
+        output = b""
+        while chunk := os.read(job.stderr.fileno(), 4096):
+            output = (output + chunk)[-8192:]
+            lines = [s for s in re.split(r"[\r\n]+", output.decode("utf-8", "replace")) if s.strip()]
+            if lines:
+                GLib.idle_add(self.show_progress, lines[-1].strip())
+        job.wait()
+        GLib.idle_add(self.setup_done, job.returncode, output)
+
+    def show_progress(self, line):
+        if m := re.fullmatch(r"(.+: %(\d+) \(.*\))", line):
+            self.progress.set_fraction(int(m[2]) / 100)
+            self.progress.set_text(m[1])
+        elif line.startswith("Dosya doğrulanıyor"):
+            self.progress.set_text("Dosya doğrulanıyor")
+
+    def stop_setup(self):
+        self.stopped = True
+        try:
+            os.killpg(self.setup.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    def setup_done(self, code, output):
+        self.setup = None
+        if code == 0:
+            self.show_page()
+            self.toasts.add_toast(Adw.Toast(title="Windows kuruldu"))
+            return
+        self.form.set_sensitive(True)
+        self.progress.set_visible(False)
+        self.go.set_label("İndir ve kur")
+        self.go.add_css_class("suggested-action")
+        if not self.stopped:
+            self.message("Windows kurulamadı", last_error(output) or f"Günlükler: {CACHE}")
+
+    def on_close(self, *_):
+        if not self.setup:
+            return False
+        dialog = Adw.AlertDialog(heading="Kurulum durdurulsun mu?", body="İndirilen kısım saklanır, sonra kaldığı yerden sürer.")
+        dialog.add_response("hayir", "Kuruluma devam et")
+        dialog.add_response("evet", "Durdur ve çık")
+
+        def done(_d, answer):
+            if answer == "evet":
+                if self.setup:
+                    self.stop_setup()
+                    self.setup.wait()
+                    self.setup = None
+                self.close()
+        dialog.connect("response", done)
+        dialog.present(self)
+        return True
+
+
+def last_error(output):
+    lines = [s.strip() for s in re.split(r"[\r\n]+", output.decode("utf-8", "replace")) if s.strip()]
+    return next((s.removeprefix("padrosnt: ") for s in reversed(lines) if s.startswith("padrosnt: ")), "")
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.padrosum.PadrosNT")
+
+    def do_activate(self):
+        (self.get_active_window() or Window(self)).present()
+
+
+if __name__ == "__main__":
+    sys.exit(App().run(sys.argv))

@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
 # Tek komut: Windows yoksa Microsoft'tan indirir, doğrular ve kurar; varsa programı başlatır.
-#   ./linux/pocketnt.sh                    program seçme penceresi (Windows yoksa önce kurulum)
-#   ./linux/pocketnt.sh notepad.exe        bir Windows programı
-#   ./linux/pocketnt.sh ~/İndirilenler/kur.exe   Linux'taki bir .exe
-#   ./linux/pocketnt.sh --kur [--dil tr-tr] [--imaj DOSYA] [--imaji-sakla] [--lisansi-kabul-ediyorum]
-#   ./linux/pocketnt.sh --menu             uygulama menüsüne ekler        --durdur   Windows'u kapatır
-# Windows ~/.local/share/pocketnt/rootfs içinde durur (POCKETNT_ROOTFS ile değişir). Root gerekmez.
+#   ./linux/padrosnt.sh                    başlatıcı pencere (Windows yoksa önce kurulum)
+#   ./linux/padrosnt.sh --masaustu         Windows masaüstü: Başlat, görev çubuğu, simgeler
+#   ./linux/padrosnt.sh notepad.exe        bir Windows programı
+#   ./linux/padrosnt.sh ~/İndirilenler/kur.exe   Linux'taki bir .exe
+#   ./linux/padrosnt.sh --kur [--dil tr-tr] [--imaj DOSYA] [--imaji-sakla] [--lisansi-kabul-ediyorum]
+#   ./linux/padrosnt.sh --menu             uygulama menüsüne ekler        --durdur   Windows'u kapatır
+# Windows ~/.local/share/padrosnt/rootfs içinde durur (POCKETNT_ROOTFS ile değişir). Root gerekmez.
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 bin=$here/../build/linux-x64
 list=$here/windows-images-x64.txt
-data=${XDG_DATA_HOME:-$HOME/.local/share}/pocketnt
+data=${XDG_DATA_HOME:-$HOME/.local/share}/padrosnt
+eski=${XDG_DATA_HOME:-$HOME/.local/share}/pocketnt  # ad değişmeden önce kurulan Windows yerinde kalır
+[ -d "$data/rootfs" ] || [ ! -d "$eski/rootfs" ] || data=$eski
 root=${POCKETNT_ROOTFS:-$data/rootfs}
-cache=${POCKETNT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pocketnt}
-state=${XDG_RUNTIME_DIR:-/tmp}/pocketnt-$UID.oturum
+cache=${POCKETNT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/padrosnt}
+state=${XDG_RUNTIME_DIR:-/tmp}/pocketnt-$UID.oturum  # adı değişmez: eski sürümün açtığı Windows da tanınsın
+id=io.github.padrosum.PadrosNT
 gui=0
 [ -t 0 ] || { command -v zenity >/dev/null && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && gui=1; }
 [ -z "${POCKETNT_GUI:-}" ] || gui=$POCKETNT_GUI
 
 hata() {
-    echo "pocketnt: $*" >&2
-    [ $gui = 0 ] || zenity --error --title=PocketNT --width=420 --no-markup --text="$*" 2>/dev/null || true
+    echo "padrosnt: $*" >&2
+    [ $gui = 0 ] || zenity --error --title=PadrosNT --width=420 --no-markup --text="$*" 2>/dev/null || true
     exit 1
 }
 
@@ -34,7 +38,7 @@ ilerleme() {
         last=$p
         if [ $gui = 1 ]; then printf '%s\n# %s: %%%s (%s / %s MB)\n' $p "$title" $p $((n / 1000000)) $((total / 1000000))
         else printf '\r%s: %%%s (%s / %s MB)   ' "$title" $p $((n / 1000000)) $((total / 1000000)) >&2; fi
-    done | if [ $gui = 1 ]; then zenity --progress --title=PocketNT --width=460 --auto-close --no-markup --text="$title" 2>/dev/null
+    done | if [ $gui = 1 ]; then zenity --progress --title=PadrosNT --width=460 --auto-close --no-markup --text="$title" 2>/dev/null
     else cat >/dev/null; fi
     [ $gui = 1 ] || echo >&2
 }
@@ -53,7 +57,7 @@ indir() {  # URL BOYUT DOSYA
     have=$(boyut "$file")
     [ "$have" -le "$size" ] || { rm -f "$file"; have=0; }
     [ "$have" != "$size" ] || return 0
-    curl -fsS --retry 8 --retry-delay 3 --retry-all-errors -C - -A PocketNT -o "$file" "$url" 2>"$file.hata" &
+    curl -fsS --retry 8 --retry-delay 3 --retry-all-errors -C - -o "$file" "$url" 2>"$file.hata" &
     is=$!
     # Pencerede İptal: ilerleme biter, indirme durur; dosya kalır ve sonra kaldığı yerden sürer.
     izle $is boyut "$file" | ilerleme "$size" "Windows indiriliyor" || { kill $is 2>/dev/null || true; wait $is 2>/dev/null || true; is=; hata "İndirme durduruldu. Yeniden başlatırsan kaldığı yerden sürer."; }
@@ -66,10 +70,19 @@ dogrula() {  # DOSYA -> sha256
     sha256sum <"$1" >"$out" & is=$!
     [ $gui = 1 ] || echo "Dosya doğrulanıyor..." >&2
     if [ $gui = 1 ]; then
-        izle $is true | zenity --progress --pulsate --auto-close --no-cancel --title=PocketNT --width=460 --text="Dosya doğrulanıyor" 2>/dev/null || true
+        izle $is true | zenity --progress --pulsate --auto-close --no-cancel --title=PadrosNT --width=460 --text="Dosya doğrulanıyor" 2>/dev/null || true
     fi
     wait $is; is=
     cut -d' ' -f1 "$out"; rm -f "$out"
+}
+
+# Ses, yardımcı DLL'ler ve masaüstü kabuğu; derlenen sürüm değiştiyse kurulu Windows'taki de değişir.
+yardimcilar() {
+    local f to
+    for f in "$bin"/windows/System32/* "$bin"/windows/SysWOW64/*; do
+        to=$1/Windows/${f#"$bin/windows/"}
+        [ ! -f "$f" ] || [ ! -d "$(dirname "$to")" ] || cmp -s "$f" "$to" || cp "$f" "$to"
+    done
 }
 
 kur() {
@@ -95,7 +108,7 @@ kur() {
         grep -q "^$lang	" "$list" || lang=en-us
         if [ $gui = 1 ] && [ $yours = 0 ]; then
             lang=$(awk -F'\t' -v l="$lang" '{ printf "%s\n%s\n%s\n%.1f GB\n", ($1 == l ? "TRUE" : "FALSE"), $1, $2, $3 / 1e9 }' "$list" |
-                zenity --list --radiolist --title="PocketNT kurulumu" --text="Windows hangi dilde olsun?" --width=520 --height=520 \
+                zenity --list --radiolist --title="PadrosNT kurulumu" --text="Windows hangi dilde olsun?" --width=520 --height=520 \
                     --column="" --column=Kod --column=Dil --column=İndirme 2>/dev/null) || exit 1
         elif [ -t 0 ] && [ $yours = 0 ]; then
             read -rp "Windows dili [$lang] (liste için ?): " a
@@ -113,7 +126,7 @@ kur() {
 Windows 11 lisansım var ve Microsoft'un lisans koşullarını kabul ediyorum.
 
 Bilmen gereken: Windows programları senin hesabınla çalışır ve Z: sürücüsünden bütün dosyalarına erişebilir. Güvenmediğin programı açma."
-        if [ $gui = 1 ]; then zenity --question --title="PocketNT kurulumu" --width=520 --no-markup --default-cancel --ok-label="Kabul ediyorum" --cancel-label="Vazgeç" --text="$soru" 2>/dev/null || exit 1
+        if [ $gui = 1 ]; then zenity --question --title="PadrosNT kurulumu" --width=520 --no-markup --default-cancel --ok-label="Kabul ediyorum" --cancel-label="Vazgeç" --text="$soru" 2>/dev/null || exit 1
         elif [ -t 0 ]; then
             printf '%s\n\n' "$soru"; read -rp "Kabul ediyor musun? (evet/hayır): " a
             [ "$a" = evet ] || hata "Hiçbir şey kurulmadı."
@@ -147,10 +160,7 @@ Bilmen gereken: Windows programları senin hesabınla çalışır ve Z: sürüc�
     izle $is yazilan | ilerleme "${total:-1}" "Windows kuruluyor" || { kill $is 2>/dev/null || true; wait $is 2>/dev/null || true; is=; rm -rf "$part"; hata "Kurulum durduruldu. İndirilen dosya duruyor."; }
     code=0; wait $is || code=$?; is=
     [ $code = 0 ] && [ -f "$part/Windows/System32/ntdll.dll" ] || { rm -rf "$part"; hata "Windows kurulamadı: $(tail -1 "$cache/kurulum.log")"; }
-    # Ses ve yardımcı DLL'ler; bağlantı açma isteklerini yakalayan yer tutucu.
-    [ ! -d "$bin/windows/System32" ] || cp "$bin"/windows/System32/*.dll "$part/Windows/System32/"
-    [ ! -d "$bin/windows/SysWOW64" ] || [ ! -d "$part/Windows/SysWOW64" ] || cp "$bin"/windows/SysWOW64/*.dll "$part/Windows/SysWOW64/"
-    cp "$part/Windows/System32/whoami.exe" "$part/Windows/System32/pntshell.exe"
+    yardimcilar "$part"
     mv "$part" "$root"; part=
     [ $keep = 1 ] || rm -f "$image"
     menu
@@ -158,22 +168,40 @@ Bilmen gereken: Windows programları senin hesabınla çalışır ve Z: sürüc�
 }
 
 menu() {
-    local apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
-    mkdir -p "$apps"
-    cat >"$apps/pocketnt-linux.desktop" <<D
+    local share=${XDG_DATA_HOME:-$HOME/.local/share} f
+    local apps=$share/applications icons=$share/icons/hicolor/scalable/apps
+    mkdir -p "$apps" "$icons"
+    for f in $id $id.Masaustu; do cp "$here/padrosnt.svg" "$icons/$f.svg"; done
+    cat >"$apps/$id.desktop" <<D
 [Desktop Entry]
 Type=Application
-Name=Windows programları (PocketNT)
+Name=PadrosNT
 Comment=Windows programlarını Linux'ta çalıştırır
-Exec="$here/pocketnt.sh" %f
-Icon=application-x-ms-dos-executable
+Exec="$here/padrosnt.sh" %f
+Icon=$id
 Categories=System;
+Keywords=windows;exe;
 MimeType=application/x-ms-dos-executable;application/vnd.microsoft.portable-executable;
 Terminal=false
 D
+    cat >"$apps/$id.Masaustu.desktop" <<D
+[Desktop Entry]
+Type=Application
+Name=PadrosNT Masaüstü
+Comment=Başlat menüsü ve görev çubuğuyla Windows masaüstü
+Exec="$here/padrosnt.sh" --masaustu
+Icon=$id.Masaustu
+Categories=System;
+Keywords=windows;
+Terminal=false
+D
+    for f in pocketnt-linux pocketnt-masaustu; do  # eski adla eklenenler
+        ! grep -qs '^Exec=.*/pocketnt\.sh"' "$apps/$f.desktop" || rm -f "$apps/$f.desktop"
+    done
 }
 
-calisiyor() { [ -f "$state" ] && read -r session pid <"$state" && [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$(readlink -f "$bin/pocketnt")" ]; }
+# Güncelleme sırasında açık kalan Windows'un dosyası silinmiş görünür; o da çalışıyor sayılır.
+calisiyor() { [ -f "$state" ] && read -r session pid <"$state" && [[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" =~ /pocketnt(\ \(deleted\))?$ ]]; }
 durdur() {
     calisiyor || { echo "Windows çalışmıyor."; rm -f "$state"; return; }
     kill -TERM -- "-$pid" 2>/dev/null || true
@@ -185,12 +213,25 @@ durdur() {
 calistir() {
     [ -n "${WAYLAND_DISPLAY:-}" ] || hata "Pencereler için Wayland oturumu gerekiyor."
     if [ -f "$1" ]; then set -- "Z:$(readlink -f "$1" | tr / '\\')" "${@:2}"; fi
+    exec 8>"$state.kilit"; flock 8  # aynı anda açılan iki program iki ayrı Windows başlatmasın
     if calisiyor; then  # aynı Windows'ta yeni program
+        flock -u 8
+        if [ $masaustu = 1 ]; then
+            [ "$(cat "$state.tur" 2>/dev/null)" != masaustu ] || hata "Windows masaüstü zaten açık."
+            hata "Windows şu an tek tek pencerelerle çalışıyor. Masaüstü için önce Windows'u kapat."
+        fi
         python3 -I - "$session" "$@" <<'P' || hata "Çalışan Windows yanıt vermiyor. Kapatmak için: $0 --durdur"
 import socket, sys
-s = socket.socket(socket.AF_UNIX)
-s.settimeout(5)
-s.connect("\0" + sys.argv[1])
+import time
+for left in range(50, -1, -1):  # Windows daha yeni açılıyorsa bekle
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(5)
+    try:
+        s.connect("\0" + sys.argv[1])
+        break
+    except OSError:
+        if not left: raise
+        time.sleep(0.2)
 s.sendall(("r\t" + "\t".join(sys.argv[2:]) + "\n").encode())
 P
         return
@@ -198,20 +239,31 @@ P
     ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
     session=pocketnt-$UID-$$
     mkdir -p "$cache"
+    yardimcilar "$root"
     local v=(); [ "${POCKETNT_VERBOSE:-0}" = 0 ] || v=(-v)
-    setsid "$bin/pocketnt" "${v[@]}" --log "$cache/pocketnt.log" --root "$root" --session "$session" </dev/null >>"$cache/cikti.log" 2>&1 &
+    setsid "$bin/pocketnt" "${v[@]}" --log "$cache/pocketnt.log" --root "$root" --session "$session" </dev/null >>"$cache/cikti.log" 2>&1 8>&- &
     pid=$!
     echo "$session $pid" >"$state"
-    trap 'durdur >/dev/null' EXIT
-    local mode=--seamless; [ "${POCKETNT_MASAUSTU:-0}" = 0 ] || mode=--desktop
-    "$bin/pntwayland" --session "$session" $mode --app-id pocketnt-linux --width "${POCKETNT_WIDTH:-1280}" --height "${POCKETNT_HEIGHT:-800}" --run "$@" 2>>"$cache/cikti.log" ||
-        hata "Windows başlatılamadı. Günlükler: $cache"
+    for _ in $(seq 40); do ! calisiyor || break; sleep 0.05; done
+    flock -u 8
+    local mine="$session $pid"  # bu arada başka bir Windows açıldıysa ona dokunma
+    trap "[ \"\$(cat '$state' 2>/dev/null)\" != '$mine' ] || durdur >/dev/null" EXIT
+    local mode=--seamless app=$id code=0
+    [ $masaustu = 0 ] || { mode=--desktop; app=$id.Masaustu; }
+    [ $masaustu = 1 ] && echo masaustu >"$state.tur" || rm -f "$state.tur"
+    "$bin/pntwayland" --session "$session" $mode --app-id $app --width "${POCKETNT_WIDTH:-1280}" --height "${POCKETNT_HEIGHT:-800}" --run "$@" 2>>"$cache/cikti.log" || code=$?
+    if [ $code = 75 ]; then  # Başlat menüsünden "Yeniden başlat"
+        durdur >/dev/null; trap - EXIT
+        calistir "$@"
+        return
+    fi
+    [ $code = 0 ] || hata "Windows başlatılamadı. Günlükler: $cache"
 }
 
 sec() {
     local p
     if [ $gui = 1 ]; then
-        p=$(zenity --list --title=PocketNT --text="Hangi program açılsın?" --width=420 --height=380 --hide-column=1 --print-column=1 --column=p --column=Program \
+        p=$(zenity --list --title=PadrosNT --text="Hangi program açılsın?" --width=420 --height=380 --hide-column=1 --print-column=1 --column=p --column=Program \
             notepad.exe "Not Defteri" cmd.exe "Komut İstemi" regedit.exe "Kayıt Defteri" taskmgr.exe "Görev Yöneticisi" control.exe "Denetim Masası" DOSYA "Bir .exe dosyası seç..." 2>/dev/null) || exit 0
         [ "$p" != DOSYA ] || p=$(zenity --file-selection --title="Windows programı seç" --file-filter="Windows programları | *.exe *.EXE" 2>/dev/null) || exit 0
     else p=notepad.exe; fi
@@ -219,16 +271,26 @@ sec() {
     calistir "$p"
 }
 
-is= part=
+is= part= masaustu=0
 temizle() { trap - INT TERM; [ -z "$is" ] || kill "$is" 2>/dev/null || true; [ -z "$part" ] || rm -rf "$part"; echo >&2; exit 130; }
 trap temizle INT TERM
 
 case ${1:-} in
-    -h | --help | --yardim) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit ;;
+    -h | --help | --yardim) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit ;;
     --kur) shift; kur "$@"; exit ;;
     --menu) menu; exit ;;
     --durdur) durdur; exit ;;
+    --masaustu)
+        [ -d "$root" ] || kur
+        [ -f "$bin/windows/System32/pntshell.exe" ] || hata "Masaüstü kabuğu derlenmemiş: $bin/windows/System32/pntshell.exe"
+        masaustu=1; export POCKETNT_DESKTOP=1 POCKETNT_MENU=$here/baslatici.py
+        calistir pntshell.exe; exit ;;
     --*) hata "Bilinmeyen seçenek: $1" ;;
 esac
+# Başlatıcı pencere GTK 4 ve libadwaita ister; yoksa zenity ya da terminal kullanılır.
+if [ $# = 0 ] && [ -z "${POCKETNT_GUI:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] &&
+    python3 -Ic 'import gi; gi.require_version("Adw", "1"); from gi.repository import Adw' 2>/dev/null; then
+    exec python3 -I "$here/baslatici.py"
+fi
 [ -d "$root" ] || kur
 if [ $# = 0 ]; then sec; else calistir "$@"; fi

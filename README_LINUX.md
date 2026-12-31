@@ -1,6 +1,26 @@
-# Linux x86-64 + Wayland Fork (based on PocketNT)
+# PadrosNT
 
-This branch (`linux-x64-port`) is an **unofficial community fork based on [PocketNT](https://github.com/everettjf/PocketNT)**, adding **Linux x86-64** support with a native **Wayland** frontend (`pntwayland`) and GNOME/Freedesktop desktop integration — enabling Windows x64 applications (such as **LINE Desktop**) to run directly on Linux without Wine or a VM.
+Windows programlarını sanal makine olmadan x86-64 Linux'ta (Wayland) çalıştırır; telefondaki gibi tam bir Windows masaüstü de açar.
+[PocketNT](https://github.com/everettjf/PocketNT) tabanlı, değiştirilmiş bir sürümdür; PocketNT'nin yazarlarıyla bağı yoktur.
+
+## Kolay kurulum
+
+```bash
+gh api repos/Padrosum/padrosnt/contents/kur.sh -H "Accept: application/vnd.github.raw" | bash
+```
+
+Depo gizli olduğu için GitHub CLI ile giriş yapılmış olmalı (`gh auth login`). Root gerekmez: program `~/.local/lib/padrosnt` içine,
+komut `~/.local/bin/padrosnt` olarak kurulur. Aynı komut günceller; `./kur.sh --kaldir` programı kaldırır, Windows'a dokunmaz.
+
+```bash
+padrosnt                # başlatıcı pencere; Windows yoksa önce onu kurar
+padrosnt --masaustu     # Windows masaüstü
+padrosnt --durdur       # Windows'u kapat
+```
+
+---
+
+This is an **unofficial community fork based on [PocketNT](https://github.com/everettjf/PocketNT)**, adding **Linux x86-64** support with a native **Wayland** frontend (`pntwayland`) and GNOME/Freedesktop desktop integration — enabling Windows x64 applications (such as **LINE Desktop**) to run directly on Linux without Wine or a VM.
 
 > **Disclaimer & Additional Terms**: This is an independent fork based on PocketNT and is not affiliated with, checked, or endorsed by the PocketNT authors. If you publish or redistribute modified builds derived from this branch, please follow the naming and icon rules in [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md).
 >
@@ -78,18 +98,32 @@ This builds:
 ## 3. Windows'u otomatik kur ve çalıştır
 
 ```bash
-./linux/pocketnt.sh
+./linux/padrosnt.sh
 ```
 
 İlk açılışta dili ve lisans onayını sorar, Windows 11 Pro x64'ü (26H2, 26300.10251, 6-7 GB) doğrudan Microsoft'tan indirir,
-SHA-256 özetini denetler, `~/.local/share/pocketnt/rootfs` içine kurar ve uygulama menüsüne ekler. Yarım kalan indirme
-kaldığı yerden sürer. Sonraki açılışlarda hangi programın çalışacağını sorar.
+SHA-256 özetini denetler, `~/.local/share/padrosnt/rootfs` içine kurar ve uygulama menüsüne ekler. Yarım kalan indirme
+kaldığı yerden sürer. Bütün bunlar başlatıcı pencerede olur (`linux/baslatici.py`; GTK 4, libadwaita ve PyGObject ister,
+yoksa zenity ya da terminal kullanılır). Pencere kuruluysa programları gösterir: aramak için yaz, bir `.exe` dosyasını
+sürükle ya da "`.exe aç`" ile seç, "Kapat" ile Windows'u durdur. Kurulum programlarının Başlat menüsüne eklediği
+kısayollar kendiliğinden listelenir.
 
 ```bash
-./linux/pocketnt.sh notepad.exe          # bir Windows programı
-./linux/pocketnt.sh ~/Downloads/app.exe  # Linux'taki bir dosya
-./linux/pocketnt.sh --durdur             # Windows'u kapat
+./linux/padrosnt.sh --masaustu           # Windows masaüstü: Başlat, görev çubuğu, simgeler
+./linux/padrosnt.sh notepad.exe          # bir Windows programı
+./linux/padrosnt.sh ~/Downloads/app.exe  # Linux'taki bir dosya
+./linux/padrosnt.sh --durdur             # Windows'u kapat
 ```
+
+Masaüstünü çizen `pntshell.exe` zig 0.17 ile derlenir; `padrosnt.sh` onu ve öteki yardımcı dosyaları `build/linux-x64/windows` altından
+kurulu Windows'a kendisi kopyalar:
+
+```bash
+PNT_TARGET=x86_64-windows-gnu ./scripts/build_shell.sh
+mkdir -p build/linux-x64/windows/System32 && cp build/guest/pntshell.exe build/linux-x64/windows/System32/
+```
+
+Derlenen sürüm `./scripts/paketle.sh SÜRÜM` ile paketlenir; `kur.sh` bu paketi GitHub sürümünden indirir ya da `--paket` ile dosyadan kurar.
 
 Windows programları senin hesabınla çalışır ve `Z:` üzerinden bütün dosyalarına erişebilir; güvenmediğin programı açma.
 İmaj listesi (`linux/windows-images-x64.txt`) Microsoft'un kataloğundan alınmıştır (docs/windows-image.md).
@@ -137,7 +171,8 @@ Bu depo değiştirilmiş bir sürümdür ve PocketNT'nin resmî dağıtımı de�
 - Linux x86-64 ve Wayland desteği, andyching168: https://github.com/andyching168/PocketNT (`78d684a5e9c88a6acdf874c2d5fb307e9bbf2900`)
 
 30 Aralık 2026'da eklenenler: ikisinin birleştirilmesi, glibc ile derleme düzeltmeleri, upstream'in Linux katmanının x86-64'te
-kullanılması ve Windows'u indirip kuran `linux/pocketnt.sh`.
+kullanılması, Windows'u indirip kuran `linux/padrosnt.sh` ve başlatıcı pencere `linux/baslatici.py`. 31 Aralık 2026'da adı PadrosNT oldu; x86-64'te Windows masaüstü, kurulum betiği, 32 bit ve
+`.msi` kurulum düzeltmeleri, Türkçe klavye, AltGr ve tuş tekrarı eklendi. Kaynak kodda ve Windows'un aygıt adlarında PocketNT adı durur.
 
 ## License
 

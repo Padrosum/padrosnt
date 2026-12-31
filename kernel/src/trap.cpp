@@ -1783,6 +1783,11 @@ void run_initial_thread(Thread* th, const Context& ctx) {
     ke::thread_ended(th->tid);
     HostThread used;
     host_thread(getpid(), th->tid, used);
+#if defined(__x86_64__)
+    // GS is still at the TEB that goes now, and every ENTER_HOST of a process with 32-bit code reads there, also the one below.
+    alignas(64) static u8 no_teb[0x2000];
+    syscall(SYS_arch_prctl, ARCH_SET_GS, no_teb);
+#endif
     free_thread_memory(th);  // before anybody hears of the end: who waited for it may need the room for the next one
     {
         std::lock_guard lk(wait_mutex());

@@ -204,8 +204,19 @@ NTSYS(NtUserRegisterClassExWOW) {
     if (!wc) return 0;
     register_system_classes(c);
     // user32 registers its own controls when a window first names one. They are there already.
-    if (c.arg32(4) >= 0x29A && c.arg32(4) <= 0x2AA)
-        if (WndClass* have = find_class(plain, 0); have && have->system) return have->atom;
+    if (c.arg32(4)) {
+        for (const Name& n : {plain, versioned}) {
+            u16 atom = n.atom;
+            if (!atom && (n.text.empty() || !nt_success(atom_find(user_atoms(), n.text, atom)))) continue;
+            UserGuard g;
+            for (WndClass* k : classes().all)
+                if (k->pid == current_pid() && k->system && k->atom == atom) {
+                    PN_INFO("[win32k] control '%s' (atom %x, asked as %x '%s', fnid %x) is there", narrow({k->name.begin(), k->name.end()}).c_str(), atom, plain.atom,
+                            narrow(plain.text).c_str(), c.arg32(4));
+                    return atom;
+                }
+        }
+    }
     auto* k = shm_new<WndClass>();
     k->style = *gp<u32>(wc + 0x04);
     k->wndproc = *gp<u64>(wc + 0x08);

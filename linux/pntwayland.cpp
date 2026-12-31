@@ -102,6 +102,13 @@ struct App {
     std::string session;
     std::string app_id_override;
     bool seamless = false;
+    // The key that is held: Wayland leaves repeating it to us.
+    uint32_t rep_key = 0, rep_types = 0;
+    uint8_t rep_vk = 0;
+    int64_t rep_next = 0;
+    int32_t rep_rate = 25, rep_delay = 600;  // a second, ms
+    bool altgr = false;
+    bool restart = false;  // Start's "Restart": the exit code tells padrosnt.sh
     int init_w = 1280, init_h = 800;
 
     // Desktop/control socket (in seamless mode: sends "z 0 0" and receives window list & clipboard)
@@ -338,7 +345,7 @@ uint8_t evdev_to_vk(uint32_t code) {
         case KEY_SEMICOLON: return 0xBA; case KEY_APOSTROPHE: return 0xDE;
         case KEY_GRAVE: return 0xC0;
         case KEY_LEFTSHIFT: return 0xA0; case KEY_RIGHTSHIFT: return 0xA1;
-        case KEY_BACKSLASH: return 0xDC;
+        case KEY_BACKSLASH: return 0xDC; case KEY_102ND: return 0xE2;
         case KEY_Z: return 'Z'; case KEY_X: return 'X'; case KEY_C: return 'C';
         case KEY_V: return 'V'; case KEY_B: return 'B'; case KEY_N: return 'N';
         case KEY_M: return 'M';
@@ -354,6 +361,20 @@ uint8_t evdev_to_vk(uint32_t code) {
         case KEY_DOWN: return 0x28; case KEY_PAGEDOWN: return 0x22;
         case KEY_INSERT: return 0x2D; case KEY_DELETE: return 0x2E;
         case KEY_LEFTMETA: return 0x5B; case KEY_RIGHTMETA: return 0x5C;
+        default: return 0;
+    }
+}
+
+// The number pad: digits with Num Lock, and the keys below them without it.
+uint8_t keypad_vk(xkb_keysym_t sym) {
+    if (sym >= XKB_KEY_KP_0 && sym <= XKB_KEY_KP_9) return static_cast<uint8_t>(0x60 + (sym - XKB_KEY_KP_0));
+    switch (sym) {
+        case XKB_KEY_KP_Multiply: return 0x6A; case XKB_KEY_KP_Add: return 0x6B; case XKB_KEY_KP_Subtract: return 0x6D;
+        case XKB_KEY_KP_Decimal: case XKB_KEY_KP_Separator: return 0x6E; case XKB_KEY_KP_Divide: return 0x6F;
+        case XKB_KEY_KP_Home: return 0x24; case XKB_KEY_KP_Up: return 0x26; case XKB_KEY_KP_Page_Up: return 0x21;
+        case XKB_KEY_KP_Left: return 0x25; case XKB_KEY_KP_Begin: return 0x0C; case XKB_KEY_KP_Right: return 0x27;
+        case XKB_KEY_KP_End: return 0x23; case XKB_KEY_KP_Down: return 0x28; case XKB_KEY_KP_Page_Down: return 0x22;
+        case XKB_KEY_KP_Insert: return 0x2D; case XKB_KEY_KP_Delete: return 0x2E;
         default: return 0;
     }
 }
@@ -513,17 +534,35 @@ const wl_pointer_listener kPtrListener = {
 
 // ---- Wayland text-input-v3 (Chinese/CJK IME via IBus/Fcitx5) ------------------------------
 
-void send_vk(App* a, uint8_t vk, bool down) {
+// `types` is the character of the Linux layout: the table above has the keys where a US keyboard has them, and Windows' layout may differ.
+void send_vk(App* a, uint8_t vk, bool down, uint32_t types = 0) {
     if (!vk) return;
     a->held_vk[vk] = down;
     ViewWin* target = a->kbd_win ? a->kbd_win : (a->wins.empty() ? nullptr : a->wins[0].get());
     if (!target) return;
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "k %u %d", vk, down ? 1 : 0);
+    char buf[48];
+    if (types) std::snprintf(buf, sizeof(buf), "k %u %d %u", vk, down ? 1 : 0, types);
+    else std::snprintf(buf, sizeof(buf), "k %u %d", vk, down ? 1 : 0);
     send_win(target, buf);
 }
 
+int64_t mono_ms() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+void repeat_key(App* a) {
+    if (!a->rep_vk || a->rep_rate <= 0) return;
+    const int64_t now = mono_ms();
+    if (now < a->rep_next) return;
+    a->rep_next = now + std::max(1, 1000 / a->rep_rate);
+    send_vk(a, a->rep_vk, true, a->rep_types);
+}
+
 void release_all_keys(App* a) {
+    a->rep_vk = 0;
+    a->altgr = false;
     for (int vk = 1; vk < 256; ++vk) {
         if (a->held_vk[vk]) send_vk(a, static_cast<uint8_t>(vk), false);
     }
@@ -856,6 +895,12 @@ void kbd_key(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, 
     a->last_input_serial = serial;
     bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
     uint8_t vk = evdev_to_vk(key);
+    uint32_t types = down && a->xkb_st ? xkb_state_key_get_utf32(a->xkb_st, key + 8) : 0;
+    if (types < 0x20 || types == 0x7F || types > 0xFFFF) types = 0;
+    if (a->xkb_st) {
+        const xkb_keysym_t sym = xkb_state_key_get_one_sym(a->xkb_st, key + 8);
+        if (const uint8_t pad = keypad_vk(sym)) vk = pad;
+    }
     if (down && a->xkb_st) {
         bool ctrl = xkb_state_mod_name_is_active(a->xkb_st, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
         bool alt = xkb_state_mod_name_is_active(a->xkb_st, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
@@ -869,8 +914,22 @@ void kbd_key(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, 
             }
         }
     }
+    // AltGr is Ctrl and Alt in Windows, and by itself opens no menu.
+    if (key == KEY_RIGHTALT && a->xkb_st && (down ? xkb_state_key_get_one_sym(a->xkb_st, key + 8) == XKB_KEY_ISO_Level3_Shift : a->altgr)) {
+        a->altgr = down;
+        if (down) send_vk(a, 0xA2, true);
+        send_vk(a, 0xA5, down);
+        if (!down) send_vk(a, 0xA2, false);
+        return;
+    }
     if (vk) {
-        send_vk(a, vk, down);
+        send_vk(a, vk, down, types);
+        if (down && a->xkb_map && xkb_keymap_key_repeats(a->xkb_map, key + 8)) {
+            a->rep_key = key, a->rep_vk = vk, a->rep_types = types;
+            a->rep_next = mono_ms() + a->rep_delay;
+        } else if (!down && key == a->rep_key) {
+            a->rep_vk = 0;
+        }
     } else if (down && a->xkb_st && a->kbd_win) {
         bool ctrl = xkb_state_mod_name_is_active(a->xkb_st, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
         bool alt = xkb_state_mod_name_is_active(a->xkb_st, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
@@ -887,6 +946,7 @@ void kbd_modifiers(void* data, wl_keyboard*, uint32_t, uint32_t dep, uint32_t la
     auto* a = static_cast<App*>(data);
     if (!a->xkb_st) return;
     xkb_state_update_mask(a->xkb_st, dep, lat, loc, 0, 0, grp);
+    if (a->altgr) return;  // what is held for AltGr is not what Linux says
     auto sync_mod = [&](const char* name, uint8_t vk_l, uint8_t vk_r) {
         bool active = xkb_state_mod_name_is_active(a->xkb_st, name, XKB_STATE_MODS_DEPRESSED) > 0;
         if (!active) {
@@ -899,7 +959,10 @@ void kbd_modifiers(void* data, wl_keyboard*, uint32_t, uint32_t dep, uint32_t la
     sync_mod(XKB_MOD_NAME_ALT, 0xA4, 0xA5);
     sync_mod(XKB_MOD_NAME_LOGO, 0x5B, 0x5C);
 }
-void kbd_repeat(void*, wl_keyboard*, int32_t, int32_t) {}
+void kbd_repeat(void* data, wl_keyboard*, int32_t rate, int32_t delay) {
+    auto* a = static_cast<App*>(data);
+    a->rep_rate = rate, a->rep_delay = delay;
+}
 
 const wl_keyboard_listener kKbdListener = {kbd_keymap, kbd_enter, kbd_leave, kbd_key, kbd_modifiers, kbd_repeat};
 
@@ -1141,7 +1204,7 @@ ViewWin* create_win(App* a, uint64_t hwnd, int w, int h, bool resizable, const s
     win->width = std::max(w, hwnd ? 60 : 200);
     win->height = std::max(h, hwnd ? 40 : 200);
     win->resizable = resizable;
-    win->title = title.empty() ? "PocketNT" : title;
+    win->title = title.empty() ? "PadrosNT" : title;
     win->app_id = app_id;
 
     win->surface = wl_compositor_create_surface(a->compositor);
@@ -1327,11 +1390,12 @@ void handle_view_line(ViewWin* w, const std::string& line, int& pending_fd) {
         if (sp != std::string::npos) {
             std::string verb = rest.substr(0, sp);
             std::string target = rest.substr(sp + 1);
-            if (verb == "reveal" || verb == "open") open_on_linux(verb, target);
+            if (verb == "reveal" || verb == "open" || verb == "menu") open_on_linux(verb, target);
         }
     } else if (line[0] == 'p' || line[0] == 'I') {
         handle_clipboard_line(w->app, line);
     } else if (line[0] == 'x') {
+        w->app->restart = line.find('1') != std::string::npos;
         w->app->running = false;
     }
 }
@@ -1376,7 +1440,7 @@ void ensure_tray_bridge(App* a) {
         int dn = ::open("/dev/null", O_WRONLY);
         if (dn >= 0) { dup2(dn, STDERR_FILENO); ::close(dn); }
         std::string aid = a->app_id_override.empty() ? "pocketnt-line" : a->app_id_override;
-        execlp("python3", "python3", script.c_str(), aid.c_str(), "LINE", static_cast<char*>(nullptr));
+        execlp("python3", "python3", script.c_str(), aid.c_str(), a->app_id_override.empty() ? "LINE" : "PadrosNT", static_cast<char*>(nullptr));
         _exit(127);
     }
     ::close(in_p[0]);
@@ -1400,7 +1464,7 @@ void send_tray_cmd(App* a, const std::string& cmd) {
 }
 
 void open_on_linux(const std::string& verb, const std::string& target) {
-    if (target.empty()) return;
+    if (target.empty() && verb != "menu") return;
     pid_t pid = fork();
     if (pid == 0) {
         int devnull = ::open("/dev/null", O_RDWR);
@@ -1421,6 +1485,8 @@ void open_on_linux(const std::string& verb, const std::string& target) {
             size_t sl = target.rfind('/');
             std::string dir = (sl != std::string::npos && sl > 0) ? target.substr(0, sl) : target;
             execlp("xdg-open", "xdg-open", dir.c_str(), static_cast<char*>(nullptr));
+        } else if (verb == "menu") {  // the taskbar's button with three lines
+            if (const char* menu = std::getenv("POCKETNT_MENU")) execlp("python3", "python3", "-I", menu, static_cast<char*>(nullptr));
         } else if (verb == "open") {
             execlp("xdg-open", "xdg-open", target.c_str(), static_cast<char*>(nullptr));
         }
@@ -1463,13 +1529,13 @@ void handle_ctrl_line(App* a, const std::string& line) {
         if (sp != std::string::npos) {
             std::string verb = rest.substr(0, sp);
             std::string target = rest.substr(sp + 1);
-            if (verb == "reveal" || verb == "open") open_on_linux(verb, target);
+            if (verb == "reveal" || verb == "open" || verb == "menu") open_on_linux(verb, target);
         }
     } else if (line[0] == 'Y') {
         if (line.size() >= 3 && line[1] == ' ' && line[2] == '1') {
             a->tray_active = true;
             a->empty_since_ms = 0;
-            std::string tip = (line.size() > 4 && line[3] == '\t') ? line.substr(4) : "LINE";
+            std::string tip = (line.size() > 4 && line[3] == '\t') ? line.substr(4) : a->app_id_override.empty() ? "LINE" : "PadrosNT";
             std::string icon = a->app_id_override.empty() ? "pocketnt-line" : a->app_id_override;
             send_tray_cmd(a, "show\t" + icon + "\t" + tip);
         } else {
@@ -1481,6 +1547,7 @@ void handle_ctrl_line(App* a, const std::string& line) {
     } else if (line[0] == 'p' || line[0] == 'I') {
         handle_clipboard_line(a, line);
     } else if (line[0] == 'x') {
+        a->restart = line.find('1') != std::string::npos;
         a->running = false;
     }
 }
@@ -1561,7 +1628,7 @@ int main(int argc, char** argv) {
         send_ctrl(&a, "z 0 0");
     } else {
         std::string aid = a.app_id_override.empty() ? "pocketnt" : a.app_id_override;
-        if (!create_win(&a, 0, a.init_w, a.init_h, true, "PocketNT Linux", aid)) {
+        if (!create_win(&a, 0, a.init_w, a.init_h, true, "PadrosNT", aid)) {
             std::fprintf(stderr, "pntwayland: cannot connect to session socket @%s\n", a.session.c_str());
             return 1;
         }
@@ -1596,7 +1663,9 @@ int main(int argc, char** argv) {
         size_t wins_start = pfds.size();
         for (auto& w : a.wins) pfds.push_back({w->sock, POLLIN, 0});
 
-        int r = ::poll(pfds.data(), pfds.size(), 100);
+        repeat_key(&a);
+        const int wait = a.rep_vk && a.rep_rate > 0 ? static_cast<int>(std::clamp<int64_t>(a.rep_next - mono_ms(), 0, 100)) : 100;
+        int r = ::poll(pfds.data(), pfds.size(), wait);
         if (r > 0 && (pfds[0].revents & POLLIN)) {
             wl_display_read_events(a.display);
             wl_display_dispatch_pending(a.display);
@@ -1681,5 +1750,5 @@ int main(int argc, char** argv) {
     if (a.xkb_map) xkb_keymap_unref(a.xkb_map);
     if (a.xkb_ctx) xkb_context_unref(a.xkb_ctx);
     if (a.display) wl_display_disconnect(a.display);
-    return 0;
+    return a.restart ? 75 : 0;
 }
