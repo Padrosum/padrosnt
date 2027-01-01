@@ -186,6 +186,46 @@ static bool wants_write(u32 access) {
     return access & (0x2 | 0x4 | 0x40000000 | 0x10000000 | 0x02000000);  // WRITE/APPEND/GENERIC_WRITE/ALL/MAX
 }
 
+// Only read opens and attribute queries see these aliases. An installer creating
+// its own DLL must write into the game directory, never into our shared copies.
+static void game_library(const std::u16string& path, ResolvedPath& rp, struct stat& sb) {
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
+    static const bool enabled = [] {
+        const char* value = getenv("POCKETNT_D3D_VULKAN");
+        return value && std::string(value) == "1";
+    }();
+    if (!enabled || g_wow || rp.link || !rp.parent_exists || path.size() < 8 || path[path.size() - 4] != u'.') return;
+    const auto pos = path.rfind(u'\\');
+    if (pos == std::u16string::npos) return;
+    const auto name = upcase(path.substr(pos + 1));
+    if (!name.ends_with(u".DLL")) return;
+    const auto exe = upcase(process().image_path);
+    if (exe.empty() || exe.starts_with(u"\\??\\C:\\WINDOWS\\")) return;
+
+    const auto dir = upcase(path.substr(0, pos + 1));
+    const char* dll = nullptr;
+    if (dir == u"\\??\\C:\\WINDOWS\\SYSTEM32\\" || dir == u"\\SYSTEMROOT\\SYSTEM32\\") {
+        if (name == u"D3D9.DLL") dll = "pntdxvk9.dll";
+        else if (name == u"D3D12.DLL") dll = "pntvkd3d.dll";
+        else if (name == u"D3D12CORE.DLL") dll = "pntvkd3dcore.dll";
+    } else if (!rp.exists && dir == exe.substr(0, exe.rfind(u'\\') + 1)) {
+        // Vulkan itself opens System32\dxgi.dll. Redirecting that path to DXVK
+        // would recursively initialize Vulkan, so offer DXGI only beside the exe.
+        if (name == u"DXGI.DLL") dll = "pntdxgi.dll";
+        else if (name == u"D3D11.DLL") dll = "pntdxvk11.dll";
+        else if (name == u"D3D10CORE.DLL") dll = "pntdxvk10core.dll";
+    }
+    if (!dll) return;
+    auto file = fs_root() + "/Windows/System32/" + dll;
+    struct stat replacement;
+    if (stat(file.c_str(), &replacement) == 0 && S_ISREG(replacement.st_mode)) {
+        rp.host = std::move(file);
+        rp.exists = true;
+        sb = replacement;
+    }
+#endif
+}
+
 static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 iosb, u32 disposition,
                           u32 options, u32 share, u64 ea = 0, u32 ea_len = 0, u32 attributes = 0) {
     std::u16string path;
@@ -282,6 +322,8 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         return st::SUCCESS;
     }
     if (!rp.parent_exists) return st::OBJECT_PATH_NOT_FOUND;
+    if (disposition == FILE_OPEN && !(access & 0x50010106) && !(options & FILE_DELETE_ON_CLOSE))
+        game_library(path, rp, sb);
 
     Link link;
     const bool as_link = rp.link && (options & FILE_OPEN_REPARSE_POINT) && lstat(rp.host.c_str(), &sb) == 0 && read_link(rp.host, link);
@@ -941,6 +983,7 @@ static NTSTATUS query_attributes(u64 attrs, bool full, u64 out) {
     PN_TRACE("    attributes of %s", narrow(path).c_str());
     if (!nt_success(s)) return s;
     if (!rp.device.empty()) return st::OBJECT_NAME_NOT_FOUND;
+    game_library(path, rp, sb);
     if (rp.link) {  // the link's own
         lstat(rp.host.c_str(), &sb);
         sb.st_size = 0;

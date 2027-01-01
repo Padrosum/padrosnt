@@ -37,14 +37,18 @@ static const char kShaders[] =
     "float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }"
     "float4 ps(float4 p : SV_Position) : SV_Target { return p.x < 160 ? colour : float4(0, 0, 1, 1); }";
 
-static int direct3d12() {
+static int direct3d12(bool gpu) {
     HWND h = make("Direct3D 12");
     IDXGIFactory4* f;
-    IDXGIAdapter* warp;
+    IDXGIAdapter* warp = nullptr;
     ID3D12Device* d;
     CK(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)));
-    CK(f->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+    if (!gpu) CK(f->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
     CK(D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d)));
+    if (gpu) {
+        const auto luid = d->GetAdapterLuid();
+        printf("  device LUID %08lx:%08lx\n", luid.HighPart, luid.LowPart);
+    }
     ID3D12CommandQueue* q;
     D3D12_COMMAND_QUEUE_DESC qd = {};
     CK(d->CreateCommandQueue(&qd, IID_PPV_ARGS(&q)));
@@ -143,6 +147,7 @@ static int direct3d12() {
     DWORD* p;
     CK(back->Map(0, nullptr, (void**)&p));
     printf("  %llu frames; read back %08lx %08lx %08lx\n", (unsigned long long)fence->GetCompletedValue(), p[60 * 320 + 80], p[60 * 320 + 240], p[180 * 320 + 80]);
+    if (gpu) Sleep(300);  // presentation can finish after the fence signals
     look(h, 80, 60);
     look(h, 240, 60);
     look(h, 80, 180);
@@ -154,6 +159,9 @@ static int direct3d9() {
     HWND h = make("Direct3D 9");
     IDirect3D9* d3d = Direct3DCreate9(D3D_SDK_VERSION);
     if (!d3d) return printf("  no Direct3D 9\n"), 1;
+    D3DADAPTER_IDENTIFIER9 id{};
+    CK(d3d->GetAdapterIdentifier(0, 0, &id));
+    printf("  adapter: %s (%04lx)\n", id.Description, id.VendorId);
     D3DPRESENT_PARAMETERS pp = {};
     pp.Windowed = TRUE;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
@@ -206,7 +214,7 @@ int main(int n, char** a) {
     RegisterClassA(&wc);
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (n < 2 || a[1][0] == '1')
-        if (direct3d12()) return 1;
+        if (direct3d12(n > 2 && !strcmp(a[2], "gpu"))) return 1;
     if (n < 2 || a[1][0] == '9') return direct3d9();
     return 0;
 }

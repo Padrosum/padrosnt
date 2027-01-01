@@ -6,6 +6,7 @@
 #   ./linux/padrosnt.sh notepad.exe        bir Windows programı
 #   ./linux/padrosnt.sh ~/İndirilenler/kur.exe   Linux'taki bir .exe
 #   ./linux/padrosnt.sh --kur [--dil tr-tr] [--imaj DOSYA] [--imaji-sakla] [--lisansi-kabul-ediyorum]
+#   ./linux/padrosnt.sh --grafik ac|kapat|durum   64 bit oyunlar için DXVK ve VKD3D-Proton
 #   ./linux/padrosnt.sh --proton OYUN.exe  programı Proton ile açar (ilk seferde Proton'u indirir)
 #   ./linux/padrosnt.sh --proton-kur       yalnız Proton'u indirir    --profil   kullanıcı adı ve resmi
 #   ./linux/padrosnt.sh --guncelle         yeni sürüm varsa indirir ve kurar; kurulu Windows'a dokunmaz
@@ -117,6 +118,49 @@ ge=GE-Proton11-20-x86_64
 ge_url=https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-20/$ge.tar.gz
 ge_ozet=7a5212a5ef8329daebd726afa45db6281f8e9d7d7b1f9da17db3020f8c22bff1
 proton_var() { [ -f "$proton/umu-run" ] && [ -f "$proton/$ge/proton" ] && [ -f "$proton/hazir" ]; }
+# Bu ayar bütün Windows oturumu için geçerli. GE'nin kendi dosyalarını Windows'a açma.
+wine_lib=$proton/$ge/files/lib/wine
+grafik_kaynak=("$wine_lib/dxvk/x86_64-windows/"{d3d9,dxgi,d3d11,d3d10core}.dll "$wine_lib/vkd3d-proton/x86_64-windows/"{d3d12,d3d12core}.dll)
+grafik_hedef=(pntdxvk9.dll pntdxgi.dll pntdxvk11.dll pntdxvk10core.dll pntvkd3d.dll pntvkd3dcore.dll)
+grafik_var() {
+    local f
+    for f in "${grafik_kaynak[@]}" "$bin/windows/System32/pntvk.dll" "$bin/windows/System32/pntvk.json"; do
+        [ -s "$f" ] || return 1
+    done
+}
+grafik() {
+    case ${1:-durum} in
+        ac|kapat)
+            exec 8>"$state.kilit"; flock 8
+            calisiyor && hata "Önce Windows'u kapat, sonra grafik ayarını değiştir."
+            if [ "$1" = ac ]; then
+                grafik_var || hata "Grafik kitaplıkları eksik. Önce padrosnt --proton-kur çalıştır."
+                mkdir -p "$ayar"; touch "$ayar/d3d-vulkan"
+            else
+                rm -f "$ayar/d3d-vulkan"
+            fi ;;
+        durum) ;;
+        *) hata "Kullanım: padrosnt --grafik ac|kapat|durum" ;;
+    esac
+    if [ ! -f "$ayar/d3d-vulkan" ]; then echo "DXVK ve VKD3D-Proton kapalı."
+    elif grafik_var; then echo "64 bit oyunlar için DXVK (D3D9/10/11) ve VKD3D-Proton (D3D12) açık."
+    else echo "Grafik kitaplıkları eksik. Windows sürücüleri kullanılacak."; fi
+}
+grafik_hazirla() {
+    local i src dst tmp
+    export POCKETNT_D3D_VULKAN=0
+    [ -f "$ayar/d3d-vulkan" ] || return 0
+    grafik_var || { echo "DXVK veya VKD3D-Proton eksik, Windows sürücüleri kullanılacak." >&2; return 0; }
+    for i in "${!grafik_kaynak[@]}"; do
+        src=${grafik_kaynak[i]}
+        dst=$root/Windows/System32/${grafik_hedef[i]}
+        cmp -s "$src" "$dst" && continue
+        tmp=$(mktemp "$dst.XXXXXX")
+        cp "$src" "$tmp" && mv -fT "$tmp" "$dst" || { rm -f "$tmp"; hata "Kopyalanamadı: $dst"; }
+    done
+    export POCKETNT_D3D_VULKAN=1
+}
+
 umu() {  # run: açık olan başka bir Proton programının kapanmasını beklemez
     env UMU_FOLDERS_PATH="$proton" WINEPREFIX="$proton/pfx" PROTONPATH="$proton/$ge" GAMEID="${GAMEID:-umu-default}" PROTON_VERB=run python3 "$proton/umu-run" "$@"
 }
@@ -368,7 +412,7 @@ P
     [[ "$olcek" =~ ^[1-5][0-9][0-9]$ ]] || olcek=100
     export POCKETNT_DPI=$((96 * olcek / 100))
     mkdir -p "$cache"
-    yardimcilar "$root"; profil "$root"
+    yardimcilar "$root"; grafik_hazirla; profil "$root"
     local v=(); [ "${POCKETNT_VERBOSE:-0}" = 0 ] || v=(-v)
     setsid "$bin/pocketnt" "${v[@]}" --log "$cache/pocketnt.log" --root "$root" --session "$session" </dev/null >>"$cache/cikti.log" 2>&1 8>&- &
     pid=$!
@@ -405,7 +449,7 @@ temizle() { trap - INT TERM; [ -z "$is" ] || kill "$is" 2>/dev/null || true; [ -
 trap temizle INT TERM
 
 case ${1:-} in
-    -h | --help | --yardim) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit ;;
+    -h | --help | --yardim) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit ;;
     --kur) shift; kur "$@"; exit ;;
     --menu) menu; exit ;;
     --guncelle) guncelle; exit ;;
@@ -414,6 +458,7 @@ case ${1:-} in
     --profil) exec python3 -I "$here/baslatici.py" --profil ;;
     --proton) shift; proton_ac "$@"; exit ;;
     --proton-kur) shift; proton_kur "$@"; exit ;;
+    --grafik) shift; grafik "$@"; exit ;;
     --goruntu) exec python3 -I "$here/baslatici.py" --goruntu ;;
     --masaustu)
         [ -d "$root" ] || kur

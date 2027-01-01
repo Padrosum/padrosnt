@@ -29,8 +29,9 @@ zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -sh
     -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type-mismatch -I"$inc" \
     -o build/guest/pntvk$to.dll driver/radeon/icd.cpp driver/radeon/swapchain.cpp driver/radeon/pntvk.def -lgdi32 -luser32
 zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -w -I"$inc" -o build/guest/vk_window.exe tests/guest/src/vk_window.cpp -lgdi32 -luser32
+zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -w -o build/guest/direct3d.exe tests/guest/src/direct3d.cpp -ld3d12 -ld3d9 -ldxgi -ld3dcompiler_47 -luser32 -lgdi32
 rm -rf "$inc" build/guest/pntvk$to.lib build/guest/pntvk$to.pdb build/guest/vk_window.pdb
-echo "[driver] build/guest/pntvk$to.dll, vk_window.exe"
+echo "[driver] build/guest/pntvk$to.dll, vk_window.exe, direct3d.exe"
 fi
 else
 # pntvk.dll, the Vulkan ICD forwarding Phase 1 discovery to Android's pntvk daemon.

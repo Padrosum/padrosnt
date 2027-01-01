@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sanal ekranın içinde çalışır (scripts/test_linux.sh açar): PadrosNT'yi başlatır, kullanır, sonucu ölçer.
-  masaustu.py boyut | programlar | pencere | vulkan"""
+  masaustu.py boyut | programlar | pencere | vulkan | grafik"""
 import os
 import socket
 import subprocess
@@ -183,6 +183,28 @@ def pencere():
     check("kenarından genişler", now[0] > w + 40 and now[1] == h, True)
 
 
+def grafik():
+    s = desktop()
+    folder = Path(os.environ["POCKETNT_ROOTFS"]) / "t"
+    for api, pixels in (("9", "ff8000 0000ff 00ff00"), ("12", "ff0080ff ffff0000 ff00ff00")):
+        out = folder / f"d{api}.txt"
+        out.unlink(missing_ok=True)
+        cmd = folder / f"d{api}.cmd"
+        cmd.write_bytes((f"@echo off\r\nC:\\t\\direct3d.exe {api} gpu\r\necho result %errorlevel%\r\n").encode())
+        s.send(f"r\tC:\\Windows\\System32\\cmd.exe\t/c\tC:\\t\\{cmd.name}>C:\\t\\{out.name}")
+        wait(lambda: out.exists() and "result " in out.read_text(errors="replace"), 45)
+        text = out.read_text(errors="replace") if out.exists() else ""
+        print(text, flush=True)
+        check(f"Direct3D {api} programı", "result 0" in text, True)
+        check(f"Direct3D {api} renkleri", "read back " + pixels in text, True)
+        check(f"Direct3D {api} pencere", all(p in text for p in (
+            "pixel 80,60 is 0080ff", "pixel 240,60 is ff0000", "pixel 80,180 is 00ff00")), True)
+        if api == "9":
+            check("DXVK donanım bağdaştırıcısı", "adapter: " in text and "(0000)" not in text, True)
+    log = (OUT / "onbellek/cikti.log").read_text(errors="replace")
+    check("VKD3D-Proton yüklendi", "vkd3d-proton - build:" in log, True)
+
+
 def vulkan():
     """Üçgeni ekran kartı çizer, vk_window.exe pencereden geri okur (tests/guest/src/vk_window.cpp)."""
     s = desktop()
@@ -196,7 +218,7 @@ def vulkan():
 
 
 try:
-    {"boyut": boyut, "programlar": programlar, "pencere": pencere, "vulkan": vulkan}[sys.argv[1]]()
+    {"boyut": boyut, "programlar": programlar, "pencere": pencere, "vulkan": vulkan, "grafik": grafik}[sys.argv[1]]()
 finally:
     subprocess.run([SCRIPT, "--durdur"], stdout=subprocess.DEVNULL)
 print("BİTTİ", int(failed), flush=True)

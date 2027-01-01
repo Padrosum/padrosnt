@@ -2,6 +2,7 @@
 # Yayımlanacak paketi sınar: güncelleme, masaüstü, programlar, pencere boyutlandırma. Yaklaşık bir dakika sürer.
 #   ./scripts/test_linux.sh [PAKET.tar.gz]     TESTLER="boyut pencere" yalnız bunları çalıştırır
 # Kurulu Windows'a dokunmaz: her test onun geçici kopyasında, KWin'in sanal ekranında çalışır. Kopya btrfs ve XFS'te yer tutmaz.
+# TESTLER=grafik için ayrıca padrosnt --proton-kur ve PNT_X64=1 scripts/build_driver.sh gerekir.
 # Gerekenler: kwin_wayland, dbus-run-session, gcc, wayland-scanner, python3. İlk önce Windows kurulmuş ve kapalı olmalı.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -32,6 +33,11 @@ calistir() {  # AD: çıktısı $t/AD.log
     mkdir -p "$d/run" "$d/ayar/padrosnt"; chmod 700 "$d/run"; cp "$t/fare" "$d/"
     echo Deneme >"$d/ayar/padrosnt/ad.txt"  # ilk açılış penceresi testi bekletmesin
     for e in "" .images .pipelines .serial .usn-C; do [ ! -e "$root$e" ] || cp -a --reflink=auto "$root$e" "$kopya-$ad$e" || return; done
+    if [ "$ad" = grafik ]; then  # GE-Proton kurulu olmalı
+        mkdir -p "$kopya-$ad/t"
+        cp build/guest/direct3d.exe "$kopya-$ad/t/" || return
+        XDG_CONFIG_HOME="$d/ayar" XDG_RUNTIME_DIR="$d/run" POCKETNT_GUI=0 "$t/p/linux/padrosnt.sh" --grafik ac || return
+    fi
     if [ "$ad" = vulkan ]; then  # scripts/build_driver.sh derler; AMD ekran kartı ister
         [ -f build/guest/vk_window.exe ] || { echo "KALDI vulkan: build/guest/vk_window.exe yok"; return; }
         mkdir -p "$kopya-$ad/t"; cp build/guest/vk_window.exe "$kopya-$ad/t/"
@@ -46,7 +52,7 @@ for ad in $testler; do calistir "$ad" >"$t/$ad.log" & done
 wait
 kaldi=0
 for ad in $testler; do
-    echo "== $ad"; grep -aE '^(GEÇTİ|KALDI)' "$t/$ad.log"
+    echo "== $ad"; grep -aE '^(GEÇTİ|KALDI|Direct3D|  adapter|  device|  read back|  [0-9]+ frames|  pixel)' "$t/$ad.log"
     grep -aqx 'BİTTİ 0' "$t/$ad.log" || { kaldi=1; grep -aq '^KALDI' "$t/$ad.log" || { echo "KALDI $ad: test bitmedi"; tail -15 "$t/$ad.log"; }; }
 done
 [ $kaldi = 0 ] && echo "Hepsi geçti." || echo "Kalan test var."
