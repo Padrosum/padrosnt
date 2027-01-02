@@ -653,6 +653,10 @@ private:
                         for (int r = 0; r < t.rows; ++r) s += string(s.empty() ? "" : ", ") + (r == c ? "1" : "0");
                     return made("(" + hlsl(t) + "(" + s + ") * " + x.s + ")", t);
                 }
+                // A shrinking matrix constructor takes the upper-left block.
+                // Use a direct cast to avoid ambiguous HLSL overloads for non-square inputs.
+                if (x.t.matrix() && x.t.cols >= t.cols && x.t.rows >= t.rows)
+                    return made("((" + hlsl(t) + ")(" + x.s + "))", t);
                 if (x.t.matrix()) return made("resize" + to_string(t.cols) + "x" + to_string(t.rows) + "(" + x.s + ")", t);
             } else {
                 if (x.t == t) return x;

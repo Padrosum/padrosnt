@@ -206,6 +206,9 @@ static void game_library(const std::u16string& path, ResolvedPath& rp, struct st
     const char* dll = nullptr;
     if (dir == u"\\??\\C:\\WINDOWS\\SYSTEM32\\" || dir == u"\\SYSTEMROOT\\SYSTEM32\\") {
         if (name == u"D3D9.DLL") dll = "pntdxvk9.dll";
+        // The OpenGL ICD loads D3D11 by system path. Native D3D11 cannot
+        // create a device against DXVK's DXGI already loaded by the game.
+        else if (name == u"D3D11.DLL") dll = "pntdxvk11.dll";
         else if (name == u"D3D12.DLL") dll = "pntvkd3d.dll";
         else if (name == u"D3D12CORE.DLL") dll = "pntvkd3dcore.dll";
     } else if (!rp.exists && dir == exe.substr(0, exe.rfind(u'\\') + 1)) {

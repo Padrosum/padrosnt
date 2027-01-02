@@ -30,6 +30,7 @@ VERSION = HERE.parent / "SURUM"  # yalnız kur.sh ile kurulan kopyada vardır
 NO_UPDATES = CONFIG.with_name("guncelleme-yok")  # bu dosya varsa kendiliğinden bakılmaz
 PROTON = SHARE / "padrosnt/proton"
 PREFIX = PROTON / "pfx/drive_c"
+GRAPHICS = CONFIG.with_name("d3d-vulkan")
 DISPLAY = CONFIG.with_name("goruntu")  # genişlik yükseklik (0 0: pencereninki), yüzde ölçek, tam ekran; pntwayland izler
 STATE = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"pocketnt-{os.getuid()}.oturum"
 
@@ -302,6 +303,7 @@ class Window(Adw.ApplicationWindow):
         self.jobs = []        # (süreç, çıktı dosyası, ad)
         self.setup = None     # süren kurulum
         self.proton_job = None
+        self.graphics_busy = False
         self.update = ""      # kurulabilecek yeni sürüm
         self.updating = False
         self.icons = {}
@@ -374,6 +376,13 @@ class Window(Adw.ApplicationWindow):
             icon_name="user-desktop-symbolic", label="Windows masaüstünü aç", margin_top=8, margin_bottom=8))
         self.desktop.set_tooltip_text("Başlat menüsü, görev çubuğu ve simgeleriyle Windows")
         box.append(self.desktop)
+        rows = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
+        self.graphics = Adw.SwitchRow(title="Oyun hızlandırması")
+        self.graphics.add_prefix(Gtk.Image(icon_name="input-gaming-symbolic"))
+        self.graphics_handler = self.graphics.connect("notify::active", self.toggle_graphics)
+        rows.append(self.graphics)
+        box.append(rows)
+        self.sync_graphics(running())
         self.groups = []
         for title in ("Programların", "Windows araçları"):
             label = Gtk.Label(label=title, xalign=0, css_classes=["heading"])
@@ -537,6 +546,45 @@ class Window(Adw.ApplicationWindow):
         else:
             self.start(command(program), program["ad"])
 
+    def sync_graphics(self, windows_open):
+        row = self.graphics
+        row.set_sensitive(not (windows_open or self.graphics_busy or self.proton_job))
+        if self.graphics_busy:
+            row.set_subtitle("Grafik ayarı kaydediliyor…")
+            return
+        with row.handler_block(self.graphics_handler):
+            row.set_active(GRAPHICS.is_file())
+        if windows_open:
+            subtitle = "DXVK ve VKD3D-Proton ayarını değiştirmek için önce Windows’u kapat."
+        elif self.proton_job:
+            subtitle = "Proton kurulumu sürüyor…"
+        elif not proton_ready():
+            subtitle = "DXVK ve VKD3D-Proton için önce Proton’u kur. Açarken kurulum sorulur."
+        else:
+            subtitle = "64 bit Windows oyunlarında DXVK ve VKD3D-Proton kullan."
+        if row.get_subtitle() != subtitle:
+            row.set_subtitle(subtitle)
+
+    def toggle_graphics(self, row, _spec):
+        enable = row.get_active()
+        if enable and not proton_ready():
+            self.sync_graphics(running())
+            self.setup_proton(lambda: self.graphics.set_active(True))
+            return
+        self.graphics_busy = True
+        self.sync_graphics(running())
+
+        def done(code, output):
+            self.graphics_busy = False
+            self.sync_graphics(running())
+            if code:
+                self.message("Grafik ayarı değiştirilemedi", last_error(output) or "Lütfen tekrar dene.")
+            else:
+                title = "Oyun hızlandırması açıldı" if enable else "Oyun hızlandırması kapatıldı"
+                self.toasts.add_toast(Adw.Toast(title=title, timeout=2))
+
+        self.in_background(["--grafik", "ac" if enable else "kapat"], done)
+
     def setup_proton(self, then=None):
         """Sorar, indirir (ilerlemeyi padrosnt.sh kendi penceresinde gösterir), sonra then çağrılır."""
         if self.proton_job:
@@ -647,6 +695,7 @@ class Window(Adw.ApplicationWindow):
             if self.banner.get_revealed() and not now:
                 self.fill()  # bir kurulum programı yeni kısayollar bırakmış olabilir
             self.banner.set_revealed(now)
+            self.sync_graphics(now)
         for item in self.jobs[:]:
             job, out, name = item
             if job.poll() is None:

@@ -62,7 +62,7 @@ padrosnt --durdur             # Windows'u kapat
 - **Ekran kartı:** Direct3D 10 ve 11 ile OpenGL, Linux'taki Vulkan sürücüsü üzerinden ekran kartında çizilir. Vulkan yoksa ya da
   `POCKETNT_GPU=0` ile açılırsa işlemci çizer. 64 bit Vulkan programları için ayrı bir sürücü vardır: Linux'un kendi sürücüsünü
   (AMD'de RADV) programın sürecinde doğrudan çağırır. Yalnız AMD Radeon ile denendi.
-- **64 bit oyunlar:** Windows oturumunu kapattıktan sonra `padrosnt --grafik ac` ile DXVK (Direct3D 9/10/11) ve
+- **64 bit oyunlar:** Windows oturumunu kapatıp başlatıcıdaki **Oyun hızlandırması** anahtarını aç. Bu ayarla DXVK (Direct3D 9/10/11) ve
   VKD3D-Proton (Direct3D 12) seçilebilir. Ardından oyunu normal şekilde aç, örneğin `padrosnt oyun.exe`.
   Ayar sonraki oturumlarda da geçerlidir. GE-Proton kitaplıkları yerel kurulumdan ayrı adlarla kopyalanır.
   Özgün Windows dosyaları korunur. Oyun kendi DLL dosyasını yüklerse bu ayarı kullanmayabilir.
